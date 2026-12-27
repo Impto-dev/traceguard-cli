@@ -1,90 +1,83 @@
 # TraceGuard
 
-See what your AI coding agents can access.
+**See what your AI coding agents can access.**
 
-TraceGuard reads the settings of Claude Code and Codex, and tells you in plain words what they can do without asking you. It is free, open source, and runs only on your computer.
+TraceGuard reads the settings of Claude Code and Codex, then tells you in plain words what they can do without asking you. It is free, open source and runs only on your computer.
 
 ![A TraceGuard report on made-up settings](docs/report.png)
 
-*Made-up settings, real screen.*
+<sub>Real screen, made-up settings.</sub>
 
-## Try it
+## Quick start
 
-TraceGuard isn't on npm yet. You need Node 22 or later.
+You need [Node](https://nodejs.org) 22 or later. TraceGuard isn't on npm yet, so build it from here:
 
-```
+```sh
 git clone https://github.com/Impto-dev/traceguard-cli
 cd traceguard-cli
 npm ci
 npm run build
-node dist/cli.js scan --project <your project>
 ```
 
-It prints a report and opens a dashboard. Press Ctrl+C to stop.
+Then scan a project:
+
+```sh
+node dist/cli.js scan --project path/to/your/project
+```
+
+It prints a report and opens a dashboard in your browser. Press Ctrl+C to stop.
 
 | Option | What it does |
 |---|---|
+| `--project <path>` | Chooses the folder to scan. The default is the current folder. |
 | `--no-open` | Prints the report only. The default when output isn't a terminal. |
 | `--json` | Prints only JSON, with a `schemaVersion`. |
-| `--project <path>` | The folder to scan. The default is the current folder. |
 
 The exit code is 0 when the scan finishes, even if it finds something, and 1 when it can't.
 
 ## What it looks for
 
-High risk:
+| Risk | What the agent or its settings allow |
+|---|---|
+| **High** | Reading secrets, reading untrusted content and sending data out |
+| **High** | Running any shell command without asking |
+| **High** | Working with approvals and the sandbox both off |
+| **High** | A token written directly in an MCP config |
+| Medium | A project file that grants access or adds hooks |
+| Medium | An MCP server that runs a package without a fixed version |
+| Medium | Reading `.env`, SSH keys or cloud credentials |
+| Medium | Writing outside the project |
 
-1. It can read secrets, read untrusted content and send data out
-2. Any shell command runs without asking
-3. Approvals and the sandbox are both off
-4. A token is written directly in an MCP config
+Each finding names the file and line, and suggests a fix.
 
-Medium risk:
+## Your files and privacy
 
-5. A file in the project grants access or adds hooks
-6. An MCP server runs a package without a fixed version
-7. It can read `.env`, SSH keys or cloud credentials
-8. It can write outside the project
-
-Each one names the file and line, and suggests a fix.
-
-## What it does with your files
-
-- It only reads. It never changes your settings, and a scan writes no files.
-- It never shows a secret, only its type, file and line.
-- It never opens `.env` files, private keys, cloud credentials or Codex's `auth.json`. It only checks that they exist.
-- It never starts an MCP server, a hook or any command it finds. The only program it starts is your browser.
-- It sends nothing anywhere. The dashboard answers only this computer, on a random port, with a key for each session.
+- **Read-only.** It never changes your settings, and a scan writes no files.
+- **Secrets stay hidden.** It shows only a secret's type, file and line. It never opens `.env` files, private keys, cloud credentials or Codex's `auth.json`. It only checks that they exist.
+- **Nothing is sent anywhere.** The dashboard answers only this computer, on a random port, with a new key each time.
+- **Nothing it finds is run.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
 
 ## What it can't see
 
-TraceGuard gives you visibility. It doesn't block anything, and an empty report doesn't mean there is no risk.
+TraceGuard gives you visibility. It doesn't block anything, and an empty report doesn't mean there is no risk. It can't see:
 
 - Flags you start an agent with, such as `--dangerously-skip-permissions` or `--yolo`
 - Choices made during a session, such as approving one command
-- Company settings sent from the cloud, the Windows registry or device management
+- Company settings from the cloud, the Windows registry or device management
 - What plugins, skills and connected apps add
 - What an MCP server does with its access
 
-When it isn't sure, it says "Can't tell". When no setting says something but the agent's usual defaults do, it says so and calls it a best guess. Agents change often, so a setting may have a new meaning before TraceGuard knows about it. The rules were last checked against the official docs on 27 December 2026.
+When it isn't sure, it says "Can't tell". When it relies on an agent's usual defaults, it calls the result a best guess.
+
+Agents change often, so a setting may get a new meaning before TraceGuard knows about it. The rules were last checked against the official docs on 27 December 2026.
 
 ## Where it works
 
-Its tests pass on Windows, macOS and Linux. It has only been used on a real computer with Windows so far.
+The tests pass on Windows, macOS and Linux. So far, only Windows has been tried on a real computer.
 
-## Add another agent
+## Contributing
 
-Each agent is one adapter in `src/adapters`.
-
-1. Read the agent's official docs for its config files, their order and its permission rules.
-2. Write an `Adapter` (see `src/adapters/types.ts`). It gets a `ScanContext` and returns grants, facts and fixes. Read files only through `ctx.reader`.
-3. Hide values as you read them, with the helpers in `src/safe.ts`. Raw values must not leave the file that reads them.
-4. Add its id in `src/model.ts` and the adapter to the list in `src/scan.ts`. The risk rules and screens then work without changes.
-5. Add made-up settings to `test/samples.ts`, the exact access you expect to `test/expected.ts`, and fake secrets to `test/leaks.ts`.
-
-## Work on it
-
-`npm run check` runs the type check, build and tests. The dashboard tests need Chrome or Edge. Tests only use made-up settings in temporary folders.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run the tests and add another agent.
 
 ## Licence
 
