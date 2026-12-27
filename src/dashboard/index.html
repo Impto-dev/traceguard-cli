@@ -1,1 +1,28 @@
-<!doctype html><title>TraceGuard</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TraceGuard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div class="page">
+<header>
+<b>TraceGuard</b>
+<span id="scope" role="status">Reading your settings…</span>
+<nav aria-label="Views">
+<button type="button" id="tab-report" aria-current="page">Report</button>
+<button type="button" id="tab-access">All access</button>
+</nav>
+<button type="button" class="link" id="rescan">Scan again</button>
+</header>
+<p id="notice" class="notice" role="alert" hidden></p>
+<main id="main"></main>
+<p id="spoken" class="unseen" role="status"></p>
+<noscript><p>TraceGuard needs JavaScript to show the report. It all runs on this computer.</p></noscript>
+</div>
+</body>
+</html>

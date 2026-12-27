@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { parseArgs } from 'node:util'
 import type { ScanContext } from './context.ts'
+import type { Report } from './model.ts'
 import { Reader } from './reader.ts'
 import { scan } from './scan.ts'
 import { textReport } from './terminal.ts'
@@ -19,7 +20,7 @@ export interface World {
   out(text: string): void
   err(text: string): void
   /** Shows the dashboard and resolves when it stops. */
-  dashboard(rescan: () => ReturnType<typeof scan>): Promise<void>
+  dashboard(report: Report, rescan: () => Report): Promise<void>
 }
 
 const HELP = `traceguard-cli ${VERSION}
@@ -70,7 +71,7 @@ export async function main(world: World): Promise<number> {
     return 0
   }
   world.out(textReport(report, { colour: world.terminal && !world.env.NO_COLOR, width: world.width }))
-  if (world.terminal && !values['no-open']) await world.dashboard(run)
+  if (world.terminal && !values['no-open']) await world.dashboard(report, run)
   return 0
 }
 
