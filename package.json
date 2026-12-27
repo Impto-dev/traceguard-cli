@@ -1,0 +1,43 @@
+{
+  "name": "traceguard-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shows what your AI coding agents can access. Read-only and local.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "traceguard-cli": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.dashboard.json --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run build && npm test"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "permissions",
+    "mcp",
+    "visibility"
+  ],
+  "devDependencies": {
+    "@fontsource/public-sans": "^6.0.0",
+    "@types/node": "^22.20.8",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1",
+    "smol-toml": "^1.9.1"
+  }
+}
