@@ -5,6 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { makeApp, type App } from '../src/app.ts'
+import { Lifetime } from '../src/lifetime.ts'
 import { findProjects } from '../src/projects.ts'
 import { startServer, TOKEN_HEADER, type Dashboard } from '../src/server.ts'
 import { appMachine } from './app-samples.ts'
@@ -67,7 +68,7 @@ test('a broken settings file is named, and the other still counts', () => {
 test('nothing is scanned until a project is picked', async () => {
   const m = appMachine()
   let opened = 0
-  const app = makeApp(m.base)
+  const app = makeApp(m.base, new Lifetime(() => {}))
   const { isFolder } = m.base.reader
   m.base.reader.isFolder = (p) => (opened++, isFolder.call(m.base.reader, p))
   await serve(app, async (s) => {
@@ -84,7 +85,7 @@ test('nothing is scanned until a project is picked', async () => {
 test('a pasted folder: quotes, ~ and spaces are fine', async () => {
   const m = appMachine()
   const folder = join(m.base.home, 'code', 'recipe-box')
-  await serve(makeApp(m.base), async (s) => {
+  await serve(makeApp(m.base, new Lifetime(() => {})), async (s) => {
     const ids = new Set<string>()
     for (const path of [folder, `"${folder}"`, `  ${folder}  `, '~/code/recipe-box']) {
       const r = await send(s, '/api/open', { body: JSON.stringify({ path }) })
@@ -117,7 +118,7 @@ test('bad paths and bad requests get a plain message that never repeats them', a
     [[], /Paste a folder path first/],
     [null, /Paste a folder path first/],
   ]
-  await serve(makeApp(m.base), async (s) => {
+  await serve(makeApp(m.base, new Lifetime(() => {})), async (s) => {
     for (const [body, message] of cases) {
       const r = await send(s, '/api/open', { body: JSON.stringify(body) })
       assert.equal(r.status, 400, JSON.stringify(body))
@@ -136,7 +137,7 @@ test('a computer on the network is never contacted', async () => {
     const original = m.base.reader[name].bind(m.base.reader) as (p: string) => boolean
     m.base.reader[name] = ((p: string) => (touched.push(p), original(p))) as never
   }
-  await serve(makeApp(m.base), async (s) => {
+  await serve(makeApp(m.base, new Lifetime(() => {})), async (s) => {
     for (const path of ['\\\\host\\share', '//host/share', '"\\\\host\\share"', '\\\\.\\pipe\\x', '/\\host\\share']) assert.equal((await send(s, '/api/open', { body: JSON.stringify({ path }) })).status, 400)
   })
   assert.deepEqual(touched, [])
@@ -145,10 +146,11 @@ test('a computer on the network is never contacted', async () => {
 test('every request needs the right token, host and origin, and changes need POST', async () => {
   const m = appMachine()
   let scans = 0
+  let stops = 0
   const { isFolder } = m.base.reader
   m.base.reader.isFolder = (p) => (scans++, isFolder.call(m.base.reader, p))
   const body = JSON.stringify({ path: join(m.base.home, 'code', 'recipe-box') })
-  await serve(makeApp(m.base), async (s) => {
+  await serve(makeApp(m.base, new Lifetime(() => stops++)), async (s) => {
     const refused: [string, number, Record<string, string | undefined>][] = [
       ['no token', 401, { [TOKEN_HEADER]: undefined }],
       ['wrong token', 401, { [TOKEN_HEADER]: 'x'.repeat(43) }],
@@ -158,7 +160,7 @@ test('every request needs the right token, host and origin, and changes need POS
       ['null origin', 403, { Origin: 'null' }],
       ['another site', 403, { 'Sec-Fetch-Site': 'cross-site' }],
     ]
-    for (const [path, method] of [['/api/projects', 'GET'], ['/api/open', 'POST']] as const) {
+    for (const [path, method] of [['/api/projects', 'GET'], ['/api/open', 'POST'], ['/api/tab', 'POST'], ['/api/quit', 'POST']] as const) {
       for (const [what, status, headers] of refused) {
         const r = await send(s, path, { method, body: method === 'POST' ? body : '', headers })
         assert.equal(r.status, status, `${what} on ${path}`)
@@ -166,20 +168,23 @@ test('every request needs the right token, host and origin, and changes need POS
       }
     }
     assert.equal((await send(s, '/api/open', { body, headers: { Origin: undefined } })).status, 403)
+    assert.equal((await send(s, '/api/quit', { headers: { Origin: undefined } })).status, 403)
+    assert.equal((await send(s, '/api/quit', { method: 'GET' })).status, 404)
+    assert.equal((await send(s, '/api/tab', { body: '{"id":"a","state":"zebra"}' })).status, 400)
     assert.equal((await send(s, '/api/open', { method: 'GET' })).status, 404)
     assert.equal((await send(s, '/api/projects')).status, 404)
     // The command line version's own addresses don't exist here.
     assert.equal((await send(s, '/api/report', { method: 'GET' })).status, 404)
     assert.equal((await send(s, '/api/scan')).status, 404)
   })
-  assert.equal(scans, 0)
+  assert.deepEqual([scans, stops], [0, 0])
 })
 
 test('no secret leaves, no file changes', async () => {
   const m = appMachine()
   mkdirSync(join(m.base.home, 'x', 'ghp_9q2w8e7r6t5y4u3i1o0p'), { recursive: true })
   const before = files(m.root)
-  await serve(makeApp(m.base), async (s) => {
+  await serve(makeApp(m.base, new Lifetime(() => {})), async (s) => {
     const all = [await send(s, '/api/projects', { method: 'GET' })]
     for (const p of JSON.parse(all[0]!.body).projects) all.push(await send(s, '/api/open', { body: JSON.stringify({ id: p.id }) }))
     all.push(await send(s, '/api/open', { body: JSON.stringify({ path: '~/x/ghp_9q2w8e7r6t5y4u3i1o0p' }) }))
@@ -191,7 +196,7 @@ test('no secret leaves, no file changes', async () => {
 
 test('a scan that breaks says so without saying why', async () => {
   const m = appMachine()
-  const app = makeApp(m.base)
+  const app = makeApp(m.base, new Lifetime(() => {}))
   m.base.reader.list = () => { throw new Error('zebra secret') }
   await serve(app, async (s) => {
     const r = await send(s, '/api/open', { body: JSON.stringify({ path: '~/code/recipe-box' }) })

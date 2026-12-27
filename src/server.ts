@@ -89,7 +89,10 @@ export async function startServer(serving: Serving, asset: Asset = fromDisk): Pr
       const { app } = serving
       const answer = (body: string) => {
         const a = app.respond(`${req.method} ${path}`, body)
-        if (a) json(a.status, a.value)
+        if (a) {
+          if (a.after) res.once('close', a.after)
+          json(a.status, a.value)
+        }
         else json(404, { error: 'Not found.' })
       }
       if (req.method !== 'POST') return answer('')

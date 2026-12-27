@@ -100,4 +100,5 @@ export function drawStart(listed: Listed, pick: (what: Pick) => Promise<string |
 export function header(parts: { report: boolean; change: boolean }) {
   for (const id of ['tabs', 'rescan']) get(id).hidden = !parts.report
   get('change').hidden = !parts.change
+  get('quit').hidden = false
 }

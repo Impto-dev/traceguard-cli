@@ -1,6 +1,7 @@
 // What the double-click version adds to the dashboard server: listing and picking projects.
 import * as path from 'node:path'
 import { normal, type ScanContext } from './context.ts'
+import { TAB_STATES, type Lifetime, type TabState } from './lifetime.ts'
 import { findProjects } from './projects.ts'
 import type { Reader } from './reader.ts'
 import { scan } from './scan.ts'
@@ -9,13 +10,15 @@ export type AppBase = Omit<ScanContext, 'project'>
 export interface AppAnswer {
   status: number
   value: unknown
+  /** Runs once the answer has been sent. */
+  after?: () => void
 }
 export interface App {
   /** Answers a request that already passed the token, Host and Origin checks. Null means there is no such address. */
   respond(route: string, body: string): AppAnswer | null
 }
 
-export function makeApp(base: AppBase): App {
+export function makeApp(base: AppBase, life: Lifetime): App {
   // The page only ever sees these ids. Each belongs to one folder for as long as the app runs.
   const folders = new Map<string, string>()
   const idOf = (folder: string): string => {
@@ -26,14 +29,18 @@ export function makeApp(base: AppBase): App {
     return id
   }
 
-  const open = (body: string): AppAnswer => {
-    const refuse = (error: string) => ({ status: 400, value: { error } })
-    let asked: { id?: unknown; path?: unknown } | null = null
+  const refuse = (error: string) => ({ status: 400, value: { error } })
+  const parse = (body: string): Record<string, unknown> | null => {
     try {
-      asked = JSON.parse(body)
+      return JSON.parse(body)
     } catch {
       // Handled as an empty request. The parser's message could repeat what was sent.
+      return null
     }
+  }
+
+  const open = (body: string): AppAnswer => {
+    const asked = parse(body)
     const known = typeof asked?.id === 'string' ? folders.get(asked.id) : undefined
     if (typeof asked?.id === 'string' && known === undefined) return refuse('TraceGuard no longer knows that project. Pick it from the list again.')
     const picked = known ?? (typeof asked?.path === 'string' ? tidy(asked.path, base.home) : '')
@@ -49,7 +56,13 @@ export function makeApp(base: AppBase): App {
         const { projects, hidden, unread } = findProjects(base)
         return { status: 200, value: { platform: base.platform, hidden, unread, projects: projects.map((p) => ({ id: idOf(p.folder), name: p.name, path: p.path, agents: p.agents })) } }
       }
-      if (route === 'GET /api/alive') return { status: 200, value: { ok: true } }
+      if (route === 'POST /api/tab') {
+        const tab = parse(body)
+        if (typeof tab?.id !== 'string' || tab.id.length > 64 || !TAB_STATES.includes(tab.state)) return refuse('Not a tab.')
+        life.tab(tab.id, tab.state as TabState)
+        return { status: 200, value: { ok: true } }
+      }
+      if (route === 'POST /api/quit') return { status: 200, value: { ok: true }, after: () => life.stop() }
       if (route === 'POST /api/open') return open(body)
       return null
     },

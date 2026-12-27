@@ -36,7 +36,7 @@ function notice(text: string | null) {
 function stop(text = WORDS.stopped) {
   stopped = true
   notice(text)
-  ;(get('rescan') as HTMLButtonElement).disabled = true
+  for (const id of ['rescan', 'change', 'quit']) (get(id) as HTMLButtonElement).disabled = true
 }
 
 async function load(path: string, method: string) {
@@ -105,6 +105,22 @@ const focusTop = () => {
   h1?.setAttribute('tabindex', '-1')
   h1?.focus()
   scrollTo(0, 0)
+}
+
+// The app stops soon after its last tab closes, so each tab says when it opens and closes.
+const tabId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+const tell = (state: 'open' | 'here' | 'close') =>
+  fetch('/api/tab', { method: 'POST', headers: { 'X-TraceGuard-Token': token }, body: JSON.stringify({ id: tabId, state }), cache: 'no-store', credentials: 'omit', keepalive: state === 'close' })
+function keepOpen() {
+  const quietly = (state: 'open' | 'close') => {
+    if (!stopped) tell(state).catch(() => {})
+  }
+  quietly('open')
+  addEventListener('pagehide', () => quietly('close'))
+  addEventListener('pageshow', (e) => {
+    // Came back with the Back button.
+    if (e.persisted) quietly('open')
+  })
 }
 
 async function start(move: boolean) {
@@ -255,6 +271,22 @@ for (const name of ['report', 'access'] as const) {
 }
 get('rescan').addEventListener('click', () => (inApp ? again() : load('/api/scan', 'POST')))
 get('change').addEventListener('click', () => start(true))
+get('quit').addEventListener('click', async () => {
+  try {
+    if (!(await call('/api/quit', 'POST')).ok) return notice("TraceGuard couldn't stop. Try again.")
+  } catch {
+    // It had already stopped.
+  }
+  stopped = true
+  report = null
+  notice(null)
+  header({ report: false, change: false })
+  get('quit').hidden = true
+  showScope()
+  document.title = 'TraceGuard has stopped'
+  get('main').replaceChildren(el('h1', {}, 'TraceGuard has stopped.'), el('p', { class: 'why' }, 'You can close this tab. To check another project, open TraceGuard again.'))
+  focusTop()
+})
 get('main').append(el('h1', { class: 'quiet' }, 'Reading your settings…'))
 
 if (!token) {
@@ -262,6 +294,7 @@ if (!token) {
   get('scope').textContent = ''
   ;(get('rescan') as HTMLButtonElement).disabled = true
 } else {
+  if (inApp) keepOpen()
   if (!inApp) await load('/api/report', 'GET')
   else if (!sessionStorage.getItem(PROJECT)) await start(false)
   else {
@@ -275,7 +308,7 @@ if (!token) {
   setInterval(async () => {
     if (stopped) return
     try {
-      if ((await call('/api/alive')).status === 401) stop(WORDS.old)
+      if ((await (inApp ? tell('here') : call('/api/alive'))).status === 401) stop(WORDS.old)
     } catch {
       stop()
     }

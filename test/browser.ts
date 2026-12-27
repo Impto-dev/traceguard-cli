@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core'
 import type { AppBase, makeApp as Make } from '../src/app.ts'
+import { Lifetime } from '../src/lifetime.ts'
 import type { Report } from '../src/model.ts'
 import { scan } from '../src/scan.ts'
 import type { Dashboard, startServer as Start } from '../src/server.ts'
@@ -44,7 +45,7 @@ export async function open(browser: Browser, sample: Sample, options: BrowserCon
 }
 
 /** Opens the double-click version on a made-up computer. */
-export const openApp = async (browser: Browser, base: AppBase, options: BrowserContextOptions = {}) => show(browser, await startServer({ app: makeApp(base) }), options)
+export const openApp = async (browser: Browser, base: AppBase, options: BrowserContextOptions = {}, life = new Lifetime(() => {})) => show(browser, await startServer({ app: makeApp(base, life) }), options)
 
 async function show(browser: Browser, server: Dashboard, options: BrowserContextOptions): Promise<Opened> {
   running.add(server)
