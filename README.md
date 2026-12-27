@@ -70,7 +70,7 @@ When it isn't sure, it says "Can't tell". When no setting says something but the
 
 ## Where it works
 
-It is built for Windows, macOS and Linux, but has only been run on Windows so far. macOS and Linux are untested until the CI in this repo has run on them.
+Its tests pass on Windows, macOS and Linux. It has only been used on a real computer with Windows so far.
 
 ## Add another agent
 
