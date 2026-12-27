@@ -29,7 +29,7 @@ Don't turn off your computer's security to run TraceGuard. If it is blocked, use
 
 ## Pick a project
 
-The start screen lists the projects that Claude Code and Codex already know. Type to find one, or paste the path of any folder on this computer. TraceGuard scans a project only after you pick it. **Change project** takes you back.
+The start screen lists the projects that Claude Code and Codex already know. Type to find one, or paste the path of any folder on this computer. TraceGuard scans a project only after you pick it. **Back to projects**, or your browser's Back button, returns to the list.
 
 A project isn't listed if its path looks like it holds a secret. You can still paste its path.
 

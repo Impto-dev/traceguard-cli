@@ -98,8 +98,8 @@ export function drawStart(listed: Listed, pick: (what: Pick) => Promise<string |
 }
 
 /** Shows only the header parts this screen needs. */
-export function header(parts: { report: boolean; change: boolean }) {
+export function header(parts: { report: boolean }) {
   for (const id of ['tabs', 'rescan']) get(id).hidden = !parts.report
-  get('change').hidden = !parts.change
+  get('back').hidden = !parts.report
   get('quit').hidden = false
 }

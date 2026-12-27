@@ -16,6 +16,8 @@ const WORDS = inApp
   ? { stopped: 'TraceGuard has stopped. Open it again to carry on.', old: 'This page is from an earlier run. Open TraceGuard again.', failed: 'The scan failed. Your files were not changed. Try again, or pick another project.', noKey: 'Open TraceGuard again.' }
   : { stopped: 'TraceGuard has stopped. Run the scan again in your terminal.', old: 'This link is out of date. Open the newest one from your terminal.', failed: 'The scan failed. Try again, or run it again in your terminal.', noKey: 'Open the link from your terminal.' }
 const PROJECT = 'traceguard-project'
+/** Goes up each time the page moves on, so a slow answer can't undo that. */
+let visit = 0
 
 let report: Report | null = null
 let tab: 'report' | 'access' = 'report'
@@ -36,7 +38,7 @@ function notice(text: string | null) {
 function stop(text = WORDS.stopped) {
   stopped = true
   notice(text)
-  for (const id of ['rescan', 'change', 'quit']) (get(id) as HTMLButtonElement).disabled = true
+  for (const id of ['rescan', 'back', 'quit']) (get(id) as HTMLButtonElement).disabled = true
 }
 
 async function load(path: string, method: string) {
@@ -70,21 +72,27 @@ function showScope() {
 // --- Picking a project, in the double-click version only ---
 /** Scans a project and shows it. Returns what went wrong, or null. */
 async function open(what: Pick): Promise<string | null> {
+  const mine = ++visit
   const first = report === null
   const rescan = get('rescan') as HTMLButtonElement
   get('scope').textContent = 'Reading your settings…'
   rescan.disabled = true
   try {
     const answer = await call('/api/open', 'POST', JSON.stringify(what))
+    // Someone went back while this was running.
+    if (mine !== visit) return null
     if (answer.status === 401) return stop(WORDS.old), null
     if (answer.status === 400) return ((await answer.json()) as { error: string }).error
     if (!answer.ok) return WORDS.failed
     const opened = (await answer.json()) as { id: string; report: Report }
+    if (mine !== visit) return null
+    // One step in the browser's history, so its Back button returns to the list.
+    if (history.state?.project !== opened.id) history.pushState({ project: opened.id }, '')
     sessionStorage.setItem(PROJECT, opened.id)
     report = opened.report
     chosen = 0
     notice(null)
-    header({ report: true, change: true })
+    header({ report: true })
     if (first) tab = 'report'
     draw()
     document.title = `${report.project}, TraceGuard`
@@ -96,9 +104,19 @@ async function open(what: Pick): Promise<string | null> {
     stop()
     return null
   } finally {
-    rescan.disabled = stopped
-    showScope()
+    if (mine === visit) {
+      rescan.disabled = stopped
+      showScope()
+    }
   }
+}
+/** Shows a project from the browser's history, or the list if that fails. */
+async function reopen(id: string) {
+  const problem = await open({ id })
+  if (problem === null) return
+  history.replaceState(null, '')
+  await start(false)
+  notice(problem)
 }
 const focusTop = () => {
   const h1 = document.querySelector<HTMLElement>('h1')
@@ -124,16 +142,18 @@ function keepOpen() {
 }
 
 async function start(move: boolean) {
+  const mine = ++visit
   report = null
   sessionStorage.removeItem(PROJECT)
   document.title = 'TraceGuard'
   try {
     const answer = await call('/api/projects')
+    if (mine !== visit) return
     if (answer.status === 401) return stop(WORDS.old)
     // The page still works with nothing to list.
     const listed = (answer.ok ? await answer.json() : { platform: '', hidden: 0, unread: ['the settings'], projects: [] }) as Listed
     notice(null)
-    header({ report: false, change: false })
+    header({ report: false })
     showScope()
     get('main').replaceChildren(...drawStart(listed, open, say))
     if (move) focusTop()
@@ -270,7 +290,16 @@ for (const name of ['report', 'access'] as const) {
   })
 }
 get('rescan').addEventListener('click', () => (inApp ? again() : load('/api/scan', 'POST')))
-get('change').addEventListener('click', () => start(true))
+get('back').addEventListener('click', () => (history.state?.project ? history.back() : start(true)))
+if (inApp) {
+  addEventListener('popstate', async () => {
+    if (stopped) return
+    const id: unknown = history.state?.project
+    if (typeof id !== 'string') return start(true)
+    report = null
+    await reopen(id)
+  })
+}
 get('quit').addEventListener('click', async () => {
   try {
     if (!(await call('/api/quit', 'POST')).ok) return notice("TraceGuard couldn't stop. Try again.")
@@ -280,7 +309,7 @@ get('quit').addEventListener('click', async () => {
   stopped = true
   report = null
   notice(null)
-  header({ report: false, change: false })
+  header({ report: false })
   get('quit').hidden = true
   showScope()
   document.title = 'TraceGuard has stopped'
@@ -297,14 +326,8 @@ if (!token) {
   if (inApp) keepOpen()
   if (!inApp) await load('/api/report', 'GET')
   else if (!sessionStorage.getItem(PROJECT)) await start(false)
-  else {
-    // Refreshed: show the same project again.
-    const problem = await open({ id: sessionStorage.getItem(PROJECT)! })
-    if (problem !== null) {
-      await start(false)
-      notice(problem)
-    }
-  }
+  // Refreshed: show the same project again.
+  else await reopen(sessionStorage.getItem(PROJECT)!)
   setInterval(async () => {
     if (stopped) return
     try {

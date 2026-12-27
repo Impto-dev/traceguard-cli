@@ -54,8 +54,13 @@ assets['licences.txt'] = join(work, 'licences.txt')
 writeFileSync(assets['licences.txt'], parts.map(([name, file]) => `${'='.repeat(70)}\n${name}\n${'='.repeat(70)}\n\n${readFileSync(file, 'utf8').trim()}\n`).join('\n\n'))
 
 // --- The program ---
-rmSync(out, { recursive: true, force: true })
-mkdirSync(out)
+mkdirSync(out, { recursive: true })
+try {
+  // Only what is inside, because an open folder window can hold on to the folder itself.
+  for (const name of readdirSync(out)) rmSync(join(out, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+} catch {
+  throw new Error('The old file is in use. Close TraceGuard, then build again.')
+}
 const app = join(out, 'TraceGuard.app')
 const program = windows ? join(out, 'TraceGuard.exe') : mac ? join(app, 'Contents', 'MacOS', 'TraceGuard') : join(out, 'TraceGuard')
 mkdirSync(dirname(program), { recursive: true })
