@@ -19,7 +19,9 @@ export function makeHeadline(agents: AgentSummary[], findings: Finding[], phrase
   say('open any website', rule(1))
   say('run any command', rule(2))
   if (parts.length > 0) say('change files outside this project', rule(8))
-  if (parts.length > 0) {
+  // Rules 3 and 4 don't fit this sentence. When one of them is the only high risk, it leads instead.
+  const missed = (rule(3) ?? rule(4)) && !rule(1) && !rule(2)
+  if (parts.length > 0 && !missed) {
     const why = rule(1) ? 'Together, these are enough to leak a key.'
       : rule(2) ? 'One bad instruction could change or delete your files.'
       : 'Anything it reads can be sent to its AI model.'

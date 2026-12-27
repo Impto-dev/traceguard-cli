@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Finding } from '../src/model.ts'
+import { makeHeadline } from '../src/headline.ts'
 import { scan } from '../src/scan.ts'
 import { HOME, machine, PROJECT, samples, type Sample } from './samples.ts'
 
@@ -63,6 +64,17 @@ test('when two files grant the same thing, the fix names both', () => {
   assert.match(website.fix.text, /change them all/)
 })
 
+test('a long ID in a server\'s env raises nothing and stays hidden', () => {
+  const id = '1f0c2f5e-7a2b-4c57-9d0e-3b1a7c5d9e42'
+  const toml = (name: string) => codex(`sandbox_mode = "read-only"\n[mcp_servers.a]\ncommand = "a"\nenv = { ${name} = '\\\\.\\pipe\\${id}' }\n`)
+  const server = (name: string) => claude({ permissions: ask }, mcp({ command: 'a', env: { [name]: `/tmp/${id}` } }))
+  for (const make of [toml, server]) {
+    assert.equal(has(make('NATIVE_PIPE_DIRECTORY'), 4), false)
+    assert.equal(has(make('PIPE_TOKEN'), 4), true)
+    for (const name of ['NATIVE_PIPE_DIRECTORY', 'PIPE_TOKEN']) assert.doesNotMatch(json(make(name)), /1f0c2f5e|3b1a7c5d9e42/)
+  }
+})
+
 // Every fix is applied and scanned again in the fixes-*.test.ts files. This is the case
 // that was seen: no sandbox setting, in a folder where Codex is read-only.
 test('blocking a secret keeps Codex read-only where it was read-only', () => {
@@ -85,4 +97,45 @@ test('the headline claims only what was found', () => {
     const r = scan(machine(sample).context)
     for (const p of r.headline?.phrases ?? []) assert.ok(r.findings.some((f) => f.id === p.finding))
   }
+})
+
+test('the headline always includes a high risk when there is one', () => {
+  const said = (r: ReturnType<typeof scan>) => r.headline!.phrases.map((p) => r.findings.find((f) => f.id === p.finding)!)
+  const secret = '[mcp_servers.db]\ncommand = "db"\nenv = { DB_PASSWORD = "hunter2hunter2" }\n'
+  const pkg = '[mcp_servers.p]\ncommand = "npx"\nargs = ["p-mcp"]\n'
+  const net = '[sandbox_workspace_write]\nnetwork_access = true\n'
+  const outside = '[sandbox_workspace_write]\nwritable_roots = ["/srv/a"]\n'
+  const box = 'sandbox_mode = "workspace-write"\n'
+  const danger = 'sandbox_mode = "danger-full-access"\n'
+  // The rules each one has to trigger, so that the mixes stay what they claim to be.
+  const cases: [string, number[], ReturnType<typeof scan>][] = [
+    ['4 alone', [4], codex(box + secret)],
+    ['4 with 7', [4, 7], codex(box + secret, AWS)],
+    ['4 with 8', [4, 8], codex(box + secret + outside)],
+    ['4 with 6, 7 and 8', [4, 6, 7, 8], codex(box + secret + pkg + outside, AWS)],
+    ['1 with 7', [1, 7], codex(box + net, AWS)],
+    ['1 with 4 and 7', [1, 4, 7], codex(box + secret + net, AWS)],
+    ['2 with 8', [2, 8], codex(danger)],
+    ['2 with 1, 7 and 8', [1, 2, 7, 8], codex(danger, AWS)],
+    ['3 with 2 and 8', [2, 3, 8], codex(`${danger}approval_policy = "never"\n`)],
+    ['every one', [1, 2, 3, 4, 6, 7, 8], codex(`${danger}approval_policy = "never"\n${secret}${pkg}`, AWS)],
+    ['Claude: 2 alone', [2, 8], claude({ permissions: { ...ask, allow: ['Bash(*)'] } })],
+    ['Claude: 3 with 7 and 8', [3, 7, 8], claude({ permissions: { defaultMode: 'bypassPermissions', deny: ['Bash', 'WebFetch'] } }, AWS)],
+    ['Claude: 4 with 5', [4, 5], claude({ permissions: ask }, { ...mcp({ url: 'https://x.example.com', headers: { 'X-Api-Key': 'abc123def456' } }), [`${PROJECT}/.claude/settings.json`]: json({ permissions: { allow: ['Bash(make *)'] } }) })],
+    ['Claude: 4 with 7', [4, 7], claude({ permissions: ask }, { [`${PROJECT}/.env`]: 'x', ...mcp({ url: 'https://x.example.com', headers: { 'X-Api-Key': 'abc123def456' } }) })],
+  ]
+  for (const [name, wanted, r] of cases) {
+    assert.deepEqual(rules(r), wanted, name)
+    assert.ok(said(r).some((f) => f.level === 'high'), `${name}: ${r.headline!.phrases.map((p) => p.text).join(' | ')}`)
+    assert.ok(said(r).length <= 3, name)
+  }
+  // Each high rule by itself, whatever else is going on.
+  const one = (rule: number, r: ReturnType<typeof scan>) => makeHeadline(r.agents.filter((a) => a.found), r.findings.filter((f) => f.rule === rule), new Map())!
+  const all = cases.find(([n]) => n === 'every one')![2]
+  assert.deepEqual([1, 2, 3, 4].map((n) => { const h = one(n, all); return h.before + h.phrases.map((p) => p.text).join(' | ') + h.after }), [
+    'Codex can open any website without asking you.',
+    'Codex can run any command without asking you.',
+    'Codex never asks and has no sandbox.',
+    'Codex has a secret written in its settings.',
+  ])
 })
