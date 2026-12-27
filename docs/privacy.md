@@ -1,0 +1,25 @@
+# Privacy
+
+TraceGuard has no account, no telemetry and no history. It sends nothing anywhere.
+
+## What it reads
+
+- **Claude Code:** its settings in your home folder and the project, `~/.claude.json`, `.mcp.json`, and settings installed by your organisation
+- **Codex:** `config.toml`, rules and `hooks.json` in your home folder and the project, and settings installed by your organisation
+
+If the project is part of a larger repository, it also checks the folders above it, up to the top of the repository.
+
+## What it never does
+
+- **Open secret files.** For `.env` files, private keys, cloud credentials and Codex's `auth.json`, it only checks that they exist.
+- **Show a secret.** It hides values as soon as it reads a settings file, and shows only the type, file and line.
+- **Change anything.** A scan writes no files.
+- **Run what it finds.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
+
+## The dashboard
+
+It answers only this computer, on a random port, with a new key each time. It refuses requests from other websites and loads nothing from the internet.
+
+## Sharing a report
+
+Secrets are hidden, but a report still shows file paths, server names and permission rules. Look through it before you share it. If you use the [agent skill](skill.md), the company that runs your AI sees the report too.

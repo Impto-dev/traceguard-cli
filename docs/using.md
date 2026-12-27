@@ -1,0 +1,70 @@
+# Using TraceGuard
+
+## Install
+
+You need [Node](https://nodejs.org) 22 or later. TraceGuard isn't on npm yet, so don't use `npx traceguard-cli` or `npm install traceguard-cli`. Build it from the repository:
+
+```sh
+git clone https://github.com/Impto-dev/traceguard-cli
+cd traceguard-cli
+npm ci
+npm run build
+```
+
+You can now run it with `node dist/cli.js`. To use `traceguard-cli` from any folder, also run `npm link` here. The rest of these pages assume you did.
+
+To remove the command, run `npm unlink -g traceguard-cli`.
+
+## Scan a project
+
+```sh
+traceguard-cli scan --project path/to/your/project
+```
+
+This prints a report, then opens the same results in your browser. Press Ctrl+C to stop.
+
+| Option | What it does |
+|---|---|
+| `--project <path>` | Chooses the folder to scan. The default is the current folder. |
+| `--no-open` | Prints the report only. The default when output isn't a terminal. |
+| `--json` | Prints only JSON. |
+
+The exit code is 0 when the scan finishes, even if it finds something, and 1 when it can't.
+
+## Read the report
+
+**Report** starts with the most serious risks. Pick a red phrase to see its fix. Everything else is listed below it, with the reason, the file and the line.
+
+**All access** lists everything TraceGuard could work out, with one column for each agent:
+
+| Word | Meaning |
+|---|---|
+| Allowed | It can do this without asking you |
+| Asks first | You get a question each time |
+| Blocked | A setting stops it |
+| Can't tell | The settings don't give a clear answer |
+| Not connected | This agent doesn't have that MCP server |
+
+Red marks access that is part of a risk. Select any answer to see the settings behind it.
+
+## Use a fix
+
+TraceGuard never edits your files. Copy the fix, change the file yourself, then choose **Scan again**. Some fixes touch the same lines, so make one at a time.
+
+## Use the JSON
+
+```sh
+traceguard-cli scan --json --project path/to/your/project
+```
+
+| Field | What it holds |
+|---|---|
+| `schemaVersion` | The version of this format, now 1 |
+| `agents` | Each agent, and whether it was found |
+| `headline` | The main sentence, or `null` when nothing is risky |
+| `findings` | Each risk, with its level, reason, sources and fix |
+| `grants` | Everything each agent can reach, with the decision and its sources |
+| `problems` | Files that couldn't be read or understood |
+| `cannotSee` | What a scan can never see |
+
+Secret values are hidden here too. File paths, server names and rules are not, so look before you share it.

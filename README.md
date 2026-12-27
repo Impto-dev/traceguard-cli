@@ -33,7 +33,11 @@ It prints a report and opens a dashboard in your browser. Press Ctrl+C to stop.
 | `--no-open` | Prints the report only. The default when output isn't a terminal. |
 | `--json` | Prints only JSON, with a `schemaVersion`. |
 
-The exit code is 0 when the scan finishes, even if it finds something, and 1 when it can't.
+[Using TraceGuard](docs/using.md) covers the report, the fixes and the JSON.
+
+## Ask your agent
+
+The [audit skill](docs/skill.md) lets you ask Claude Code or Codex "what can my agents access?". It asks before scanning, then explains the risks in plain words. The company that runs your AI will see the report, with secret values hidden.
 
 ## What it looks for
 
@@ -48,7 +52,7 @@ The exit code is 0 when the scan finishes, even if it finds something, and 1 whe
 | Medium | Reading `.env`, SSH keys or cloud credentials |
 | Medium | Writing outside the project |
 
-Each finding names the file and line, and suggests a fix.
+Each finding names the file and line, and suggests a fix. [More about each risk](docs/risks.md)
 
 ## Your files and privacy
 
@@ -56,6 +60,8 @@ Each finding names the file and line, and suggests a fix.
 - **Secrets stay hidden.** It shows only a secret's type, file and line. It never opens `.env` files, private keys, cloud credentials or Codex's `auth.json`. It only checks that they exist.
 - **Nothing is sent anywhere.** The dashboard answers only this computer, on a random port, with a new key each time.
 - **Nothing it finds is run.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
+
+[More about privacy](docs/privacy.md)
 
 ## What it can't see
 
@@ -67,9 +73,7 @@ TraceGuard gives you visibility. It doesn't block anything, and an empty report 
 - What plugins, skills and connected apps add
 - What an MCP server does with its access
 
-When it isn't sure, it says "Can't tell". When it relies on an agent's usual defaults, it calls the result a best guess.
-
-Agents change often, so a setting may get a new meaning before TraceGuard knows about it. The rules were last checked against the official docs on 27 December 2026.
+[More about the gaps](docs/limits.md), and what "Can't tell" and "best guess" mean.
 
 ## Where it works
 
