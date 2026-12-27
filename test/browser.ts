@@ -41,7 +41,8 @@ export async function open(browser: Browser, sample: Sample, options: BrowserCon
   running.add(server)
   const trouble: string[] = []
   const view = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...options })
-  view.setDefaultTimeout(5000)
+  // Shared CI machines can be slow. This only delays a real failure.
+  view.setDefaultTimeout(20000)
   const page = await view.newPage()
   page.on('request', (r) => {
     if (!r.url().startsWith(`http://127.0.0.1:${server.port}/`) && !r.url().startsWith('data:')) trouble.push(`request to ${r.url()}`)

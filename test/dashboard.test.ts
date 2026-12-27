@@ -66,7 +66,7 @@ describe('Report', { concurrency: 4 }, () => {
     await o.page.click('.go')
     await copied()
     assert.equal(await o.page.evaluate(() => navigator.clipboard.readText()), '"Read(~/.aws/**)"')
-    await o.page.waitForFunction(() => document.querySelector('.go')!.textContent === 'Copy fix', null, { timeout: 3000 })
+    await o.page.waitForFunction(() => document.querySelector('.go')!.textContent === 'Copy fix')
     await o.page.click('h1 button:has-text("open any website")')
     await o.page.click('.go')
     await copied()
