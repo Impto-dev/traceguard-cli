@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "made-up-notes": {
+      "command": "npx",
+      "args": ["-y", "made-up-notes-mcp"]
+    }
+  }
+}
