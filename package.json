@@ -1,6 +1,6 @@
 {
   "name": "traceguard-cli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Shows what your AI coding agents can access. Read-only and local.",
   "license": "Apache-2.0",
