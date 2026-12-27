@@ -190,7 +190,7 @@ get('rescan').addEventListener('click', () => load('/api/scan', 'POST'))
 get('main').append(el('h1', { class: 'quiet' }, 'Reading your settings…'))
 
 if (!token) {
-  get('main').replaceChildren(el('h1', {}, 'Open the link from your terminal.'), el('p', { class: 'why' }, 'It holds a one-time key, so only you can see this report.'))
+  get('main').replaceChildren(el('h1', {}, 'Open the link from your terminal.'), el('p', { class: 'why' }, 'It holds a key for this session, so nobody else can open the report.'))
   get('scope').textContent = ''
   ;(get('rescan') as HTMLButtonElement).disabled = true
 } else {

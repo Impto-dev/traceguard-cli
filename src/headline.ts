@@ -22,7 +22,7 @@ export function makeHeadline(agents: AgentSummary[], findings: Finding[], phrase
   if (parts.length > 0) {
     const why = rule(1) ? 'Together, these are enough to leak a key.'
       : rule(2) ? 'One bad instruction could change or delete your files.'
-      : 'This may be what you want.'
+      : 'Anything it reads can be sent to its AI model.'
     return { agent: agent.id, before: own(`${agent.name} can `), phrases: parts, after: own(' without asking you.'), why: own(why) }
   }
   const only = rule(3) ?? rule(4) ?? rule(8) ?? rule(6) ?? rule(5)!

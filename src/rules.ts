@@ -44,7 +44,7 @@ export function findRisks(scan: AgentScan): Finding[] {
     add(4, server.name, `The ${server.name} server has ${an(list(what))} in its config`,
       `Anyone or anything that can read the file can use it. Found in ${list(server.secrets.map((s) => s.where))}. The value is hidden.`,
       server.secrets.map((s) => s.source),
-      { title: own('Move it to an environment variable'), text: own('Then make a new one and cancel the old one. This doesn\'t remove it from backups or git history.'), changes: server.secrets.map((s) => s.change) },
+      { title: own(`Move the ${server.name} secret to an environment variable`), text: own('Then make a new one and cancel the old one. This doesn\'t remove it from backups or git history.'), changes: server.secrets.map((s) => s.change) },
       server.active ? [server.grant] : [])
   }
   // 5.
@@ -60,7 +60,7 @@ export function findRisks(scan: AgentScan): Finding[] {
     if (!server.active || !server.pkg || server.pkg.pinned) continue
     add(6, server.name, `The ${server.name} server can change without you noticing`,
       `It runs ${server.pkg.name} without a fixed version. A bad release could run on your computer straight away.`, [server.pkg.source],
-      { title: own('Fix the version'), text: own('Use a version you have checked in place of 1.2.3. The packages it depends on can still change.'), changes: [server.pkg.change] }, [server.grant])
+      { title: own(`Fix the version of the ${server.name} server`), text: own('Use a version you have checked in place of 1.2.3. The packages it depends on can still change.'), changes: [server.pkg.change] }, [server.grant])
   }
   // 7.
   for (const s of secrets) {

@@ -75,6 +75,7 @@ summary span { color: var(--quiet); }
 
 .plain { padding: 0; list-style: none; }
 .plain li { padding: 5px 0; color: var(--quiet); overflow-wrap: anywhere; }
+.plain + .quiet { margin-top: 8px; }
 .plain code { color: var(--text); }
 
 @media (max-width: 560px) {
