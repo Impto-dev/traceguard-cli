@@ -133,6 +133,8 @@ h1:focus { outline: none; }
   header b { flex: 1; }
   #scope { order: 1; flex-basis: 100%; }
   nav { order: 2; flex-basis: 100%; }
+  [data-app] nav { flex: 1; }
+  nav:not([hidden]) ~ #quit { order: 3; }
   .box .go { width: 100%; }
   summary { gap: 12px; }
   thead th:first-child { width: 38%; }
