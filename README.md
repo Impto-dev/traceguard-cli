@@ -46,6 +46,10 @@ There is also a version you open with a double-click: pick a project and see the
 
 [More about this version](docs/app.md)
 
+## Check pull requests
+
+A [GitHub check](docs/pull-requests.md) shows when a pull request lets agents do more, with a note on the changed line. It is new, and needs only read access to your code.
+
 ## Ask your agent
 
 The [audit skill](docs/skill.md) lets you ask Claude Code or Codex "what can my agents access?". It asks before scanning, then explains the risks in plain words. The company that runs your AI will see the report, with secret values hidden.

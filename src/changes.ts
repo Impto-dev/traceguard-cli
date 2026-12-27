@@ -143,18 +143,24 @@ export function compare(before: Report, after: Report): Changes {
   return { before, after, access, newRisks: after.findings.filter((f) => !has(before, f)), goneRisks: before.findings.filter((f) => !has(after, f)) }
 }
 
+/** New risks that the list of extra access doesn't already show. It only shows a risk for what is allowed now. */
+export const otherRisks = ({ access, newRisks }: Changes) => newRisks.filter((f) => !f.grants.some((id) => access.some((c) => c.direction === 'more' && c.now.state === 'allow' && c.grants.includes(id))))
+/** What is shown under a change, so changes that would show the same share it. */
+export const marked = (c: AccessChange) => c.gone.length + c.added.length > 0
+export const shownCause = (c: AccessChange) => (marked(c) ? [c.gone, c.added] : [c.reason, c.sources])
+
 /** The main sentence, and what to know before trusting the rest. */
-export function summary({ before, after, access, newRisks, goneRisks }: Changes): { title: string; notes: string[] } {
+export function summary({ before, after, access, newRisks, goneRisks }: Changes, than = 'than before', since = 'since then'): { title: string; notes: string[] } {
   const found = (r: Report, id: string) => r.agents.find((a) => a.id === id)?.found
   const joined = after.agents.filter((a) => a.found && !found(before, a.id))
   const left = before.agents.filter((a) => a.found && !found(after, a.id))
   const who = (d: Direction) => joinWords(after.agents.filter((a) => access.some((c) => c.direction === d && c.agent === a.id)).map((a) => a.name))
-  const title = who('more') ? `${who('more')} can do more than before.`
-    : newRisks.length > 0 ? `${newRisks.length === 1 ? '1 new risk' : `${newRisks.length} new risks`} since then.`
+  const title = who('more') ? `${who('more')} can do more ${than}.`
+    : newRisks.length > 0 ? `${newRisks.length === 1 ? '1 new risk' : `${newRisks.length} new risks`} ${since}.`
     : joined.length > 0 ? `${joinWords(joined.map((a) => a.name))} ${joined.length === 1 ? 'is' : 'are'} new here.`
     : who('unclear') ? "Something changed, but TraceGuard can't tell if it gives more access."
-    : who('less') ? `${who('less')} can do less than before.`
-    : goneRisks.length > 0 || left.length > 0 ? 'Less to worry about than before.'
+    : who('less') ? `${who('less')} can do less ${than}.`
+    : goneRisks.length > 0 || left.length > 0 ? `Less to worry about ${than}.`
     : 'Nothing changed in the access TraceGuard can see.'
   return {
     title,

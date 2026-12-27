@@ -23,6 +23,10 @@ The double-click version first reads only the project paths in `~/.claude.json` 
 
 It answers only this computer, on a random port, with a new key each time. It refuses requests from other websites and loads nothing from the internet.
 
+## The pull request check
+
+This optional check runs on GitHub, not on your computer. It downloads two packages and writes temporary files there. [What it does](pull-requests.md#what-it-does-on-github)
+
 ## Sharing a report
 
 Secrets are hidden, but a report still shows file paths, server names and permission rules. Look through it before you share it. That includes a report you saved to [see what changed](using.md#see-what-changed). If you use the [agent skill](skill.md), the company that runs your AI sees the report too.

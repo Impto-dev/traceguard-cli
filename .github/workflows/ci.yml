@@ -56,3 +56,14 @@ jobs:
           path: release/${{ matrix.file }}
           if-no-files-found: error
           retention-days: 14
+  agent-access:
+    # Uses the pull request check on this repository.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./

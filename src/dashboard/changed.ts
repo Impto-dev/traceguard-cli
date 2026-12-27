@@ -1,4 +1,4 @@
-import { byCause, compare, LIMITS, NOT_A_REPORT, parseSaved, summary, type AccessChange, type Changes, type Side } from '../changes.ts'
+import { byCause, compare, LIMITS, marked, NOT_A_REPORT, otherRisks, parseSaved, shownCause, summary, type AccessChange, type Changes, type Side } from '../changes.ts'
 import type { Finding, Report } from '../model.ts'
 import { place } from '../words.ts'
 import { el, type Child } from './dom.ts'
@@ -87,10 +87,10 @@ export function drawChanged(report: Report, draw: () => void, say: (text: string
 }
 
 function lists(changes: Changes): Child[] {
-  const { access, after, before, newRisks, goneRisks } = changes
+  const { access, after, before, goneRisks } = changes
   const named = (r: Report, f: Finding) => r.agents.find((a) => a.id === f.agent)?.name
   // A risk that the table already marks in red isn't listed twice.
-  const other = newRisks.filter((f) => !f.grants.some((id) => access.some((c) => c.direction === 'more' && c.grants.includes(id))))
+  const other = otherRisks(changes)
   const risks = (title: string, r: Report, list: Finding[], where: boolean) =>
     list.length > 0 && el('section', {}, el('h2', {}, title), el('ul', { class: 'plain' }, ...list.map((f) =>
       el('li', {}, f.title.includes(named(r, f) ?? '') ? f.title : `${f.title} (${named(r, f)})`, ...(where ? f.sources.flatMap((s) => [el('br'), el('code', {}, `${place(s)}: ${s.says}`)]) : [])))))
@@ -102,7 +102,7 @@ function lists(changes: Changes): Child[] {
       return mine.length === 0 ? [] : [el('table', { class: 'diff' },
         el('caption', { class: 'unseen' }, `${title}, ${a.name}`),
         el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, a.name), el('th', { scope: 'col' }, 'Before'), el('th', { scope: 'col' }, 'Now'))),
-        ...byCause(mine, cause).map((group) => el('tbody', {}, ...group.map((c) => row(c, c.grants.some((id) => risky.has(id)))), lines(group[0]!))))]
+        ...byCause(mine, shownCause).map((group) => el('tbody', {}, ...group.map((c) => row(c, c.grants.some((id) => risky.has(id)))), lines(group[0]!))))]
     }))
   }
   return [
@@ -119,10 +119,6 @@ function row(c: AccessChange, risky: boolean): HTMLElement {
     look === 'risk' && el('span', { class: 'unseen' }, ', a risk')))
   return el('tr', {}, el('th', { scope: 'row' }, c.name), side(c.was, 'was'), side(c.now, risky && c.now.state === 'allow' ? 'risk' : ''))
 }
-
-const marked = (c: AccessChange) => c.gone.length + c.added.length > 0
-/** What is shown under a change, so changes that would show the same share it. */
-const cause = (c: AccessChange) => (marked(c) ? [c.gone, c.added] : [c.reason, c.sources])
 
 /** The settings behind a change. The reason is only needed when they don't explain it. */
 function lines(c: AccessChange): HTMLElement {

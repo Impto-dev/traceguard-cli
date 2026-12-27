@@ -34,7 +34,7 @@ To try your build, run `node dist/cli.js scan --project path/to/a/project`. This
 1. **Never show, log or save a secret.** Hide values as you read them, with the helpers in `src/safe.ts`.
 2. **Only read.** A scan writes no files and never edits settings.
 3. **Never start what a config names.** The only program TraceGuard starts is the default browser.
-4. **Stay on this computer.** No network requests, telemetry or fonts from the internet.
+4. **Stay on this computer.** No network requests, telemetry or fonts from the internet. Only the pull request check in `action` may write temporary files and install its packages, because it runs on GitHub.
 5. **Treat settings as hostile.** Put their text on the page as text, never as HTML.
 6. **Don't promise safety.** Say "visibility", not "protection". When the answer isn't clear, say "Can't tell".
 
@@ -49,6 +49,7 @@ Keep dependencies few, and explain any new one in your pull request. Use short, 
 | `src/safe.ts`, `src/reader.ts` | Hiding secrets and reading files |
 | `src/server.ts`, `src/dashboard` | The local dashboard |
 | `src/app.ts`, `src/lifetime.ts`, `scripts/build-app.mjs` | The version you open with a double-click |
+| `action.yml`, `action`, `src/pull-request.ts` | The check for pull requests, which runs only on GitHub |
 | `test/samples.ts` | The made-up computers used by the tests |
 | `docs`, `skills` | The documentation and the audit skill |
 

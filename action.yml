@@ -1,0 +1,12 @@
+name: TraceGuard
+description: Shows when a pull request lets AI coding agents do more.
+inputs:
+  folder:
+    description: The folder to check, from the top of the repository. The default is the top.
+    default: ''
+  fail:
+    description: Set to true to fail the check when agents can do more, or when TraceGuard can't tell.
+    default: 'false'
+runs:
+  using: node24
+  main: action/start.mjs
