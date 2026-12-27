@@ -25,3 +25,34 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run check:package
+  app:
+    # Builds the double-click version and starts it. The files are only for trying a build, not a release.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            file: TraceGuard.exe
+          - os: macos-latest
+            file: TraceGuard-mac.zip
+          - os: ubuntu-latest
+            file: TraceGuard-linux.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:app
+      - run: npm run check:app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.file }}
+          path: release/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 14
