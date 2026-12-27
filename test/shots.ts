@@ -28,6 +28,7 @@ if (tab === 'start') {
 }
 if (tab === 'readme') {
   const o = await open(browser, both, { viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1.5 })
+  await o.page.waitForTimeout(300) // Lets the button finish changing colour.
   await o.page.screenshot({ path: join(folder, 'report.png') })
   await o.close()
   await browser.close()

@@ -26,7 +26,7 @@ const misses = (page: Page, selector: string) =>
     return [-19, 19].filter((d) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + d)?.closest(selector) !== e).map((d) => `${e.textContent} ${d}`)
   }), selector)
 
-describe('Feel', { concurrency: 4 }, () => {
+describe('Feel', { concurrency: 2 }, () => {
   for (const width of [1280, 360]) {
     test(`small links are easy to hit at ${width}px`, async () => {
       const o = await openApp(browser, appMachine().base, { viewport: { width, height: 800 } })
@@ -62,6 +62,20 @@ describe('Feel', { concurrency: 4 }, () => {
     assert.equal(await o.page.inputValue('#search'), '')
     assert.ok(await o.page.locator('td button').count() > 5)
     assert.equal(await o.page.evaluate(() => document.activeElement!.id), 'search')
+    await o.close()
+  })
+
+  test('rows show that they open, and the arrow turns when they do', async () => {
+    const o = await open(browser, samples.claudeRisky)
+    const arrow = () => o.page.locator('summary').first().evaluate((e) => {
+      const s = getComputedStyle(e, '::before')
+      return { width: s.width, edge: s.borderRightWidth, turn: s.transform }
+    })
+    const shut = await arrow()
+    assert.equal(shut.width, '7px')
+    assert.notEqual(shut.edge, '0px')
+    await o.page.locator('summary').first().click()
+    assert.notEqual((await arrow()).turn, shut.turn)
     await o.close()
   })
 

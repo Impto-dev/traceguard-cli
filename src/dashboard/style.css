@@ -67,11 +67,14 @@ section > h2 { margin-bottom: 8px; }
 
 details { border-top: 1px solid var(--line); }
 details:last-of-type { border-bottom: 1px solid var(--line); }
-summary { display: grid; grid-template-columns: 1fr auto; gap: 16px; padding: 13px 0; list-style: none; cursor: pointer; overflow-wrap: anywhere; }
+summary { display: grid; grid-template-columns: 7px 1fr auto; gap: 14px; padding: 13px 0; list-style: none; cursor: pointer; overflow-wrap: anywhere; }
 summary::-webkit-details-marker { display: none; }
+/* The arrow says that the row opens: right when closed, down when open. */
+summary::before { content: ""; width: 7px; height: 7px; margin-top: 7px; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: translateX(-2px) rotate(-45deg); }
+details[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 summary:active { background: var(--line); }
 summary span { color: var(--quiet); }
-.more { padding: 0 0 18px; color: var(--quiet); }
+.more { padding: 0 0 18px 21px; color: var(--quiet); }
 .more > p { max-width: 68ch; }
 .more h3 { margin-top: 14px; font-size: 15px; font-weight: 500; color: var(--text); }
 .where { margin-top: 8px; padding: 0; list-style: none; }
@@ -152,7 +155,6 @@ h1:focus { outline: none; }
   [data-app] nav { flex: 1; }
   nav:not([hidden]) ~ #quit { order: 3; }
   .box .go { width: 100%; }
-  summary { gap: 12px; }
   thead th:first-child { width: 38%; }
   th { padding: 0 8px; }
   th:first-child { padding-left: 0; }
