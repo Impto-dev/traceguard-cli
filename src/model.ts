@@ -95,14 +95,24 @@ export interface AgentSummary {
   lookedIn: Safe[]
 }
 
+/** The sentence at the top: before + phrases + after. Each phrase opens a finding. */
+export interface Headline {
+  agent: AgentId
+  before: Safe
+  phrases: { text: Safe; finding: string }[]
+  after: Safe
+  why: Safe
+}
+
 export interface Report {
   schemaVersion: typeof SCHEMA_VERSION
   tool: { name: 'traceguard-cli'; version: string }
   scannedAt: string
   project: Safe
   agents: AgentSummary[]
-  grants: Grant[]
+  headline: Headline | null
   findings: Finding[]
+  grants: Grant[]
   problems: Problem[]
   /** What a scan of files can never see. */
   cannotSee: { agent: AgentId; text: Safe }[]
