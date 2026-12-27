@@ -1,7 +1,7 @@
 // Reads Codex's config files. Raw values never leave this file.
 import * as path from 'node:path'
 import { isInside, normal, repoFolders, show, showFull, isWindows, type ScanContext } from '../context.ts'
-import type { Problem, Scope, Source } from '../model.ts'
+import type { Change, Problem, Scope, Source } from '../model.ts'
 import { parseJson, parseToml, type Parsed, type Raw } from '../parse.ts'
 import { HIDDEN, own, safeText, safeUrl, secretType, type Safe, type SecretType } from '../safe.ts'
 import { makeRule, parseRules, type PrefixRule } from './codex-rules.ts'
@@ -48,6 +48,8 @@ export interface CodexServer {
   offTools: { name: Safe; source: Source }[]
   pkg: PackageUse | null
   secrets: ServerFact['secrets']
+  /** It says how to start or reach the server, so it isn't only a tweak to another file's entry. */
+  complete: boolean
 }
 
 export interface Requirements {
@@ -64,6 +66,10 @@ export interface CodexFiles {
   lookedIn: Safe[]
   userFile: Safe
   hasUserFile: boolean
+  /** This project's own config file. Null when that is also your own file. */
+  ownFile: Safe | null
+  /** Files that are in use, the winner first. */
+  order: Safe[]
   broken: boolean
   problems: Problem[]
   trust: Val | null
@@ -85,6 +91,8 @@ export interface CodexFiles {
   requirements: Requirements
   /** Access and hooks that the project's own files add. */
   projectSources: Source[]
+  /** Ways to take that access away again without giving any other. */
+  projectChanges: Change[]
 }
 
 interface Layer {
@@ -95,6 +103,12 @@ interface Layer {
 }
 
 const AGENT = 'codex' as const
+
+/** How much each setting allows. A custom profile isn't here, because it can both add and limit. */
+const RANK: Record<string, number> = { 'read-only': 0, ':read-only': 0, 'workspace-write': 1, ':workspace': 1, 'danger-full-access': 2, ':danger-full-access': 2 }
+
+/** A name as TOML needs it: with quotes unless it is plain. */
+export const tomlKey = (name: Safe): Safe => own(/^[\w-]+$/.test(name) || name === HIDDEN ? name : JSON.stringify(name))
 
 export function loadCodex(ctx: ScanContext): CodexFiles {
   const problems: Problem[] = []
@@ -223,12 +237,12 @@ export function loadCodex(ctx: ScanContext): CodexFiles {
     for (const [rawName, def] of layer.root.get('permissions')?.fields ?? []) {
       if (!def.fields) continue
       const name = safeText(rawName)
-      const p = profiles.get(rawName) ?? { name, line: src(layer, def.line, `[permissions.${name}]`), extends: null, entries: [], roots: [], network: null, domains: [], filesystem: null }
+      const p = profiles.get(rawName) ?? { name, line: src(layer, def.line, `[permissions.${tomlKey(name)}]`), extends: null, entries: [], roots: [], network: null, domains: [], filesystem: null }
       profiles.set(rawName, p)
       const parent = def.get('extends')
       if (parent?.string !== undefined) p.extends ??= { value: safeText(parent.string), source: src(layer, parent.line, `extends = "${safeText(parent.string)}"`) }
       const files = def.get('filesystem')
-      if (files) p.filesystem ??= src(layer, files.line, `[permissions.${name}.filesystem]`)
+      if (files) p.filesystem ??= src(layer, files.line, `[permissions.${tomlKey(name)}.filesystem]`)
       for (const [rawBase, value] of files?.fields ?? []) {
         if (rawBase === 'glob_scan_max_depth') continue
         const base = safeText(rawBase)
@@ -310,18 +324,58 @@ export function loadCodex(ctx: ScanContext): CodexFiles {
   if (allowedProfiles && managedDefault?.string && !defaults.length) defaults.push({ value: safeText(managedDefault.string), source: src(at, managedDefault.line, `default_permissions = "${safeText(managedDefault.string)}"`) })
 
   // --- What the project brings ---
+  // A line counts only when it gives more than you would have without the project's files.
   const projectSources: Source[] = []
+  const projectChanges: Change[] = []
+  const brings = (source: Source, add: string | null = null) => {
+    projectSources.push(source)
+    projectChanges.push({ file: source.file, line: source.line, remove: source.says, add: add === null ? [] : [own(add)] })
+  }
+  const outer = layers.filter((l) => !projectLayers.includes(l))
+  const yourMode = every(outer, 'sandbox_mode')[0] ?? every(outer, 'default_permissions')[0]
+  // Null means your own profile, which can't be compared with a plain setting.
+  const yours = yourMode ? (RANK[yourMode.value] ?? null) : RANK['workspace-write']!
+  const yourServers = readServers(outer)
+  /** The profile in use and its parents. An old sandbox setting switches all of them off. */
+  const chain: Profile[] = []
+  for (let next = sandboxModes.length ? undefined : defaults[0]?.value; next && !next.startsWith(':'); ) {
+    const p = [...profiles.values()].find((x) => x.name === next)
+    if (!p || chain.includes(p)) break
+    chain.push(p)
+    next = p.extends?.value
+  }
   for (const layer of projectLayers) {
     const from = [layer]
-    projectSources.push(
-      ...every(from, 'sandbox_mode').filter((v) => v.value !== 'read-only').map((v) => v.source),
-      ...every(from, 'approval_policy').filter((v) => v.value === 'never').map((v) => v.source),
-      ...every(from, 'default_permissions').filter((v) => v.value !== ':read-only').map((v) => v.source),
-      ...everyFlag(from, 'sandbox_workspace_write', 'network_access').filter((v) => v.value).map((v) => v.source),
-      ...rootsOf(layer).map((r) => r.source),
-      ...readServers(from).map((s) => s.source),
-      ...[...(layer.root.get('hooks')?.fields ?? [])].filter(([, v]) => v.items?.length).map(([event, v]) => src(layer, v.line, `${safeText(event)} hook`)),
-    )
+    const modes = [...every(from, 'sandbox_mode').map((v) => ({ v, least: 'sandbox_mode = "read-only"' })), ...every(from, 'default_permissions').map((v) => ({ v, least: 'default_permissions = ":read-only"' }))]
+    for (const { v, least } of modes) {
+      const rank = RANK[v.value]
+      if (rank === undefined) {
+        // A custom profile from the project is judged by its own lines, below.
+        const p = [...profiles.values()].find((x) => x.name === v.value)
+        if (!trusted) brings(v.source)
+        else if (p && p.line.scope !== 'project' && !sandboxModes.length) projectSources.push(v.source)
+      } else if (rank > (yours ?? 0)) brings(v.source, yours === null && rank < 2 ? least : null)
+    }
+    // Never asking adds nothing by itself: inside a sandbox it only refuses more.
+    if (modes.some(({ v }) => RANK[v.value] === 2 && yours !== 2)) projectSources.push(...every(from, 'approval_policy').filter((v) => v.value === 'never').map((v) => v.source))
+    for (const v of everyFlag(from, 'sandbox_workspace_write', 'network_access')) if (v.value) brings(v.source)
+    for (const r of rootsOf(layer)) brings(r.source)
+    for (const s of readServers(from)) {
+      if (!yourServers.some((x) => x.name === s.name)) brings(s.source)
+      else {
+        // It changes a server of yours. Taking the whole entry out could undo a limit.
+        for (const [at, key] of [[s.mode, 'default_tools_approval_mode'], ...s.tools.map((t) => [t.mode, 'approval_mode'])] as [Val | null, string][]) if (at?.value === 'approve') brings(at.source, `${key} = "prompt"`)
+        if (s.complete) projectSources.push(s.source)
+      }
+    }
+    for (const [event, v] of layer.root.get('hooks')?.fields ?? []) if (v.items?.length) brings(src(layer, v.line, `${safeText(event)} hook`))
+  }
+  for (const p of chain) {
+    const from = <T extends { source: Source }>(items: (T | null)[]) => items.filter((x): x is T => x?.source.scope === 'project')
+    for (const v of from([p.extends])) if ((RANK[v.value] ?? 0) > (yours ?? 0)) brings(v.source, 'extends = ":read-only"')
+    for (const e of from(p.entries)) if (e.access === 'write' && e.base !== ':workspace_roots' && !e.base?.startsWith(':tmp') && e.base !== ':slash_tmp') brings(e.source, `${e.source.says.replace(/"write"$/, '"read"')}`)
+    for (const r of from(p.roots)) brings(r.source)
+    for (const n of from([p.network])) if (n.value) brings(n.source, 'enabled = false')
   }
   for (const folder of projectFolders) {
     const file = path.join(folder, 'hooks.json')
@@ -330,14 +384,16 @@ export function loadCodex(ctx: ScanContext): CodexFiles {
     const root = load(file, label, parseJson, 'JSON')
     // Hooks add actions. They don't change what the settings above allow.
     broken = before
-    for (const [event, v] of root?.get('hooks')?.fields ?? []) if (v.items?.length) projectSources.push(src({ file: label, scope: 'project' }, v.line, `"${safeText(event)}" hook`))
+    for (const [event, v] of root?.get('hooks')?.fields ?? []) if (v.items?.length) brings(src({ file: label, scope: 'project' }, v.line, `"${safeText(event)}" hook`))
   }
-  projectSources.push(...projectRules.filter((r) => r.decision === 'allow').map((r) => r.source))
+  for (const r of projectRules) if (r.decision === 'allow') brings(r.source)
 
+  const ownPath = path.join(ctx.project, '.codex', 'config.toml')
   return {
     found: anyFile || ctx.reader.isFolder(home) || ctx.reader.isFolder(path.join(ctx.project, '.codex')),
     lookedIn, userFile, hasUserFile: user !== null, broken, problems, trust, inGit: repo.root !== null,
-    sandboxModes, approvals, granular, search, profiles, rules, servers, projectSources, defaults,
+    sandboxModes, approvals, granular, search, profiles, rules, servers, projectSources, projectChanges, defaults,
+    ownFile: normal(ctx, ownPath) === normal(ctx, userPath) ? null : show(ctx, ownPath), order: active.map((l) => l.file),
     networks: everyFlag(active, 'sandbox_workspace_write', 'network_access'),
     reviewer: every(active, 'approvals_reviewer')[0] ?? null,
     roots: rootLayer ? rootsOf(rootLayer) : [],
@@ -361,9 +417,11 @@ function readServers(layers: Layer[]): CodexServer[] {
       if (!def.fields) continue
       const name = safeText(rawName)
       const src = (line: number, says: string): Source => ({ file, line, scope, says: own(says) })
-      const s: CodexServer = out.get(rawName) ?? { name, key: name === HIDDEN ? null : rawName, source: src(def.line, `[mcp_servers.${name}]`), enabled: null, mode: null, tools: [], offTools: [], pkg: null, secrets: [] }
+      const table = `[mcp_servers.${tomlKey(name)}]`
+      const s: CodexServer = out.get(rawName) ?? { name, key: name === HIDDEN ? null : rawName, source: src(def.line, table), enabled: null, mode: null, tools: [], offTools: [], pkg: null, secrets: [], complete: false }
       out.set(rawName, s)
       const text = (raw: Raw | undefined): Val | null => (raw?.string === undefined ? null : { value: safeText(raw.string), source: src(raw.line, `${raw === def.get('default_tools_approval_mode') ? 'default_tools_approval_mode' : 'approval_mode'} = "${safeText(raw.string)}"`) })
+      s.complete ||= def.get('command') !== undefined || def.get('url') !== undefined
       const enabled = def.get('enabled')
       if (enabled?.boolean !== undefined) s.enabled ??= { value: enabled.boolean, source: src(enabled.line, `enabled = ${enabled.boolean}`) }
       s.mode ??= text(def.get('default_tools_approval_mode'))
@@ -373,33 +431,62 @@ function readServers(layers: Layer[]): CodexServer[] {
       }
       for (const item of def.get('disabled_tools')?.items ?? []) if (item.string !== undefined) s.offTools.push({ name: safeText(item.string), source: src(item.line, `disabled_tools "${safeText(item.string)}"`) })
 
-      const found = (type: SecretType, line: number, where: string, remove: string, add: string) => {
+      // The values go, and one line per table takes their place. Two lines with the same
+      // name would break the file.
+      const secrets: CodexServer['secrets'] = []
+      const found = (type: SecretType, line: number, where: string, remove: string, add: string[] = []) => {
         const source = src(line, remove)
-        s.secrets.push({ type, where: own(where), source, change: { file, line, remove: own(remove), add: [own(add)] } })
+        secrets.push({ type, where: own(where), source, changes: [{ file, line, remove: own(remove), add: add.map(own) }] })
       }
-      const fallback = variableName(`${name === HIDDEN ? 'mcp' : name} token`)
+      const plain = name === HIDDEN ? 'mcp' : name
+      const fallback = variableName(`${plain} token`)
+      const variables = new Set<string>()
+      const headers = new Map<string, string>()
+      let bearer = false
       for (const [field, value] of def.get('env')?.fields ?? []) {
         const type = secretType(field, value.scalar ?? '')
         const shown = safeText(field)
-        if (type) found(type, value.line, `the ${shown} variable`, `${shown} = "(hidden)"`, `env_vars = ["${shown === HIDDEN ? fallback : shown}"]`)
+        if (!type) continue
+        found(type, value.line, `the ${shown} variable`, `${tomlKey(shown)} = "(hidden)"`)
+        variables.add(shown === HIDDEN ? fallback : shown)
       }
       for (const [field, value] of def.get('http_headers')?.fields ?? []) {
         const type = secretType(field, value.scalar ?? '')
         const shown = safeText(field)
-        if (type) found(type, value.line, `the ${shown} header`, `${shown} = "(hidden)"`, /^bearer\s/i.test(value.string ?? '') ? `bearer_token_env_var = "${fallback}"` : `env_http_headers = { "${shown}" = "${fallback}" }`)
+        if (!type) continue
+        found(type, value.line, `the ${shown} header`, `${tomlKey(shown)} = "(hidden)"`)
+        if (/^authorization$/i.test(field) && /^bearer\s/i.test(value.string ?? '')) bearer = true
+        else headers.set(shown, shown === HIDDEN ? fallback : variableName(`${plain} ${shown}`))
       }
       const client = def.get('oauth', 'client_secret')
-      if (client?.string && secretType('client_secret', client.string)) found('secret', client.line, 'the OAuth client secret', 'client_secret = "(hidden)"', '')
+      if (client?.string && secretType('client_secret', client.string)) found('secret', client.line, 'the OAuth client secret', 'client_secret = "(hidden)"')
       const url = def.get('url')
       if (url?.string !== undefined) {
         const safe = safeUrl(url.string)
-        if (safe.secret) found(safe.secret, url.line, 'the server address', `url = "${safe.host}/(hidden)"`, `bearer_token_env_var = "${fallback}"`)
+        if (safe.secret) {
+          found(safe.secret, url.line, 'the server address', `url = "${safe.host}/(hidden)"`, [`url = "${safe.host}/(the rest, without the secret)"`])
+          bearer = true
+        }
       }
       const start = readCommand(def, file, scope)
-      if (start?.command.secret) found(start.command.secret, start.line, 'the command line', 'args = [(hidden)]', `env_vars = ["${fallback}"]`)
+      if (start?.command.secret) {
+        const [key, open, close] = def.get('args') ? ['args', '[', ']'] : ['command', '"', '"']
+        found(start.command.secret, start.line, 'the command line', `${key} = ${open}(hidden)${close}`, [`${key} = ${open}(the same, without the secret)${close}`])
+        variables.add(fallback)
+      }
+      const put = (line: number, where: string, add: string) => secrets[0]!.changes.push({ file, line, remove: null, add: [own(add)], where: own(where) })
+      const listed = def.get('env_vars')
+      const fresh = [...variables].filter((v) => !listed?.items?.some((i) => (i.string ?? i.get('name')?.string) === v)).map((v) => JSON.stringify(v)).join(', ')
+      if (fresh) put(listed?.line ?? def.line, listed?.items ? 'inside env_vars' : `inside ${table}`, listed?.items ? fresh : `env_vars = [${fresh}]`)
+      if (bearer && !def.get('bearer_token_env_var')) put(def.line, `inside ${table}`, `bearer_token_env_var = "${fallback}"`)
+      if (headers.size > 0) {
+        const mapped = def.get('env_http_headers')
+        const pairs = [...headers].map(([h, v]) => `"${h}" = "${v}"`).join(', ')
+        put(mapped?.line ?? def.line, mapped ? 'inside env_http_headers' : `inside ${table}`, mapped ? pairs : `env_http_headers = { ${pairs} }`)
+      }
+      s.secrets.push(...secrets)
       s.pkg ??= start?.pkg ?? null
     }
   }
-  for (const s of out.values()) for (const x of s.secrets) x.change.add = x.change.add.filter((a) => a !== '')
   return [...out.values()]
 }

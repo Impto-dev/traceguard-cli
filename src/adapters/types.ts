@@ -12,12 +12,13 @@ export interface ServerFact {
   source: Source
   /** The package it downloads, and whether its version is fixed. */
   pkg: PackageUse | null
-  secrets: { type: SecretType; where: Safe; source: Source; change: Change }[]
+  secrets: { type: SecretType; where: Safe; source: Source; changes: Change[] }[]
 }
 
 /** Access given by a file that came with the project. */
 export interface ProjectFact {
   sources: Source[]
+  /** Leaves out lines that also limit the agent, because removing those could give it more. */
   changes: Change[]
   /** False when the agent ignores the file until the project is trusted. */
   active: boolean

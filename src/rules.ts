@@ -44,7 +44,7 @@ export function findRisks(scan: AgentScan): Finding[] {
     add(4, server.name, `The ${server.name} server has ${an(list(what))} in its config`,
       `Anyone or anything that can read the file can use it. Found in ${list(server.secrets.map((s) => s.where))}. The value is hidden.`,
       server.secrets.map((s) => s.source),
-      { title: own(`Move the ${server.name} secret to an environment variable`), text: own('Then make a new one and cancel the old one. This doesn\'t remove it from backups or git history.'), changes: server.secrets.map((s) => s.change) },
+      { title: own(`Move the ${server.name} secret to an environment variable`), text: own('Then make a new one and cancel the old one. This doesn\'t remove it from backups or git history.'), changes: server.secrets.flatMap((s) => s.changes) },
       server.active ? [server.grant] : [])
   }
   // 5.
@@ -53,7 +53,9 @@ export function findRisks(scan: AgentScan): Finding[] {
     add(5, '', `Files in this project change what ${name} can do`,
       active ? 'These settings came with the project, not from you. Anyone who can change the project can change them.' : 'These settings came with the project. They have no effect until you trust it.',
       sources,
-      { title: own('Check these lines and remove any you don\'t need'), text: own('Put settings you want in your own file instead. This doesn\'t stop a later change to the project from adding them back.'), changes })
+      changes.length === 0
+        ? { title: own('Check these lines yourself'), text: own(`TraceGuard has no change to suggest. These lines also limit ${name}, so removing them could give it more access.`), changes }
+        : { title: own('Check these lines and remove any you don\'t need'), text: own(`This doesn't stop a later change to the project from adding them back.${changes.length < sources.length ? ` Lines that also limit ${name} are left alone.` : ''}`), changes })
   }
   // 6.
   for (const server of facts.servers) {

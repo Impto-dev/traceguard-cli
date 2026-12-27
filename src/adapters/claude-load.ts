@@ -50,7 +50,7 @@ export interface ServerDef {
   source: Source
   from: 'local' | 'project' | 'user' | 'managed'
   pkg: PackageUse | null
-  secrets: { type: SecretType; where: Safe; source: Source; change: Change }[]
+  secrets: { type: SecretType; where: Safe; source: Source; changes: Change[] }[]
 }
 
 export interface ClaudeFiles {
@@ -252,7 +252,7 @@ function readServer(rawName: string, def: Raw, file: Safe, scope: Scope, from: S
   const secrets: ServerDef['secrets'] = []
   const found = (type: SecretType, line: number, where: string, remove: string, add: string) => {
     const source = src(line, remove)
-    secrets.push({ type, where: own(where), source, change: { file, line, remove: own(remove), add: [own(add)] } })
+    secrets.push({ type, where: own(where), source, changes: [{ file, line, remove: own(remove), add: [own(add)] }] })
   }
 
   for (const group of ['env', 'headers'] as const) {
@@ -271,6 +271,9 @@ function readServer(rawName: string, def: Raw, file: Safe, scope: Scope, from: S
     if (url.secret) found(url.secret, rawUrl.line, 'the server address', `"url": "${url.host}/(hidden)"`, `"url": "\${${variableName(`${name === HIDDEN ? 'mcp' : name} url`)}}"`)
   }
   const start = readCommand(def, file, scope)
-  if (start?.command.secret) found(start.command.secret, start.line, 'the command line', '"args": [(hidden)]', '"args": ["${TOKEN}"]')
+  if (start?.command.secret) {
+    const [key, open, close] = def.get('args') ? ['args', '[', ']'] : ['command', '"', '"']
+    found(start.command.secret, start.line, 'the command line', `"${key}": ${open}(hidden)${close}`, `"${key}": ${open}(the same, with \${TOKEN} in place of the secret)${close}`)
+  }
   return { key: name === HIDDEN ? null : toolName(rawName), name, source: src(def.line, `"${name}"`), from, pkg: start?.pkg ?? null, secrets }
 }

@@ -101,7 +101,7 @@ function row(f: Finding): HTMLElement {
       el('h3', {}, f.fix.title),
       el('p', {}, f.fix.text),
       ...changes(f.fix),
-      copyButton(f.fix, 'link'),
+      f.fix.changes.length > 0 && copyButton(f.fix, 'link'),
     ))
 }
 
@@ -110,7 +110,7 @@ function fixPanel(f: Finding): HTMLElement {
     el('h2', { id: 'fix-title' }, f.fix.title),
     el('p', {}, f.fix.text),
     ...changes(f.fix),
-    el('div', { class: 'act' }, copyButton(f.fix, 'go'), el('span', {}, 'TraceGuard never edits your files.')))
+    el('div', { class: 'act' }, f.fix.changes.length > 0 && copyButton(f.fix, 'go'), el('span', {}, 'TraceGuard never edits your files.')))
 }
 
 function drawReport(r: Report): Child[] {

@@ -63,19 +63,16 @@ test('when two files grant the same thing, the fix names both', () => {
   assert.match(website.fix.text, /change them all/)
 })
 
-test('fixes really remove the finding', () => {
-  // Applies a fix to the made-up files by hand, then scans again.
-  const before = { permissions: { ...ask, allow: ['Bash(*)'] } }
-  assert.ok(has(claude(before), 2))
-  assert.ok(!has(claude({ permissions: { ...ask, allow: ['Bash(git status)', 'Bash(npm test)'] } }), 2))
-  assert.ok(has(codex('sandbox_mode = "read-only"\n', AWS), 7))
-  const fix = codex('sandbox_mode = "read-only"\n', AWS).findings.find((f) => f.rule === 7)!.fix
-  assert.equal(fix.changes[0]!.remove, 'sandbox_mode = "read-only"')
-  const top = fix.changes.find((c) => c.where === 'at the top')!.add.join('\n')
-  const end = fix.changes.find((c) => c.where === 'at the end')!.add.join('\n')
-  const after = codex(`${top}\n\n${end}\n`, AWS)
-  assert.ok(!has(after, 7))
-  assert.equal(after.grants.find((g) => g.target === '~/.aws')!.decision, 'deny')
+// Every fix is applied and scanned again in the fixes-*.test.ts files. This is the case
+// that was seen: no sandbox setting, in a folder where Codex is read-only.
+test('blocking a secret keeps Codex read-only where it was read-only', () => {
+  const lines = (r: ReturnType<typeof scan>) => r.findings.find((f) => f.id === 'codex:7:~/.aws')!.fix.changes.flatMap((c) => c.add.map((a) => `${c.file} ${a}`))
+  const loose = codex('model = "x"\n', AWS, { trusted: false })
+  assert.equal(loose.findings.length, 0, 'an untrusted project asks first')
+  const asks = codex('approval_policy = "on-request"\n', AWS, { trusted: false })
+  assert.ok(lines(asks).includes('~/.codex/config.toml extends = ":read-only"'))
+  // A trusted project may already be edited. Its own file keeps that from reaching other folders.
+  assert.ok(lines(codex('model = "x"\n', AWS)).includes('.codex/config.toml extends = ":workspace"'))
 })
 
 test('the headline claims only what was found', () => {

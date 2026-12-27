@@ -20,7 +20,7 @@ export function readCommand(def: Raw, file: Safe, scope: Scope): { command: Safe
   const line = args?.line ?? raw.line
   if (!command.pkg || command.pinned === null) return { command, line, pkg: null }
   const at = items.find((a) => a.string?.includes(command.pkg!))?.line ?? raw.line
-  const name = own(command.pkg.replace(/(.)(==|@|:)[^@/:]*$/, '$1'))
+  const name = own(command.pkg.replace(/(.)(==|>=|~=|@|:)[^@/:]*$/, '$1'))
   const joiner = /^(uvx|pipx|uv)$/.test(command.program) ? '==' : /^(docker|podman)$/.test(command.program) ? ':' : '@'
   const says = own(`"${command.pkg}"`)
   return {

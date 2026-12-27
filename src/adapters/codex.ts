@@ -3,7 +3,7 @@ import { isInside, isWindows, normal, show, type ScanContext } from '../context.
 import { grantId, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
 import { HIDDEN, own, type Safe } from '../safe.ts'
 import { LAUNCHERS, pathGlob } from './claude-rules.ts'
-import { loadCodex, type Access, type PathEntry, type Profile } from './codex-load.ts'
+import { loadCodex, tomlKey, type Access, type PathEntry, type Profile } from './codex-load.ts'
 import { covers, type PrefixRule } from './codex-rules.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
@@ -191,6 +191,7 @@ export const codex: Adapter = {
       if (box.kind === 'unknown' && !(action === 'read' && r.access === 'read' && isInside(ctx, target, ctx.project))) return unsure(box.why, box.sources)
       if (r.access === 'deny') {
         const managed = limits.denyRead.some((d) => r.sources.includes(d.source))
+        if (strict) return strictly(r.sources)
         if (weakWindows || (managed && isWindows(ctx))) return unsure('This sandbox can\'t block commands from reading single files on Windows.', [...r.sources, ...(weakWindows ? [files.windowsSandbox!.source] : [])])
         return { decision: 'deny', sources: r.sources, confidence: 'known', reason: 'Commands in the sandbox can\'t open it. One you approve to run outside the sandbox still could.' }
       }
@@ -315,46 +316,109 @@ export const codex: Adapter = {
       ...swap(files.sandboxModes.filter((v) => v.value === 'danger-full-access'), 'sandbox_mode = "workspace-write"'),
       ...(useProfiles ? swap(files.defaults.filter((v) => v.value === ':danger-full-access'), 'default_permissions = ":workspace"') : []),
     ]
-    const askAgain = (): Change[] => swap(files.approvals.filter((v) => v.value === 'never'), 'approval_policy = "on-request"')
+    /** What happens to anything the sandbox doesn't allow, as the settings stand. */
+    const beyond = (asked: string, refused: string): string => {
+      const { decision } = escalate([])
+      return decision === 'ask' ? `Codex will ask before ${asked}.` : decision === 'deny' ? `Codex will refuse to ${refused}, because it is set not to ask.` : `Another setting decides whether Codex can ${refused}.`
+    }
     const dropRules = (rules: PrefixRule[]): Change[] => swap(rules, null)
+
+    const isEnv = (target: Safe) => target === '.env'
+    const denyLine = (target: Safe) => (isEnv(target) ? '"**/.env*" = "deny"' : `"${target}" = "deny"`)
+
+    /** Adds a block to the profile in use, and takes out entries that would beat it. */
+    function denyIn(p: Profile, target: Safe): Change[] {
+      const { file, line } = p.line
+      const [base, sub] = isEnv(target) ? [':workspace_roots', '**/.env*'] : [target as string, '.']
+      const here = p.entries.filter((e) => e.source.file === file)
+      const isText = (e: PathEntry) => e.base !== null && e.source.says.startsWith(`"${e.base}" = `)
+      const change = (e: PathEntry, add: string[]): Change => ({ file: e.source.file, line: e.source.line, remove: e.source.says, add: add.map(own) })
+      const put = (table: string, exists: boolean, add: string[]): Change => ({ file, line, remove: null, add: add.map(own), where: own(`${exists ? 'inside' : 'in a new'} [permissions.${tomlKey(p.name)}.${table}]${exists ? '' : ' table'}`) })
+
+      const weigh = (from: string | null, below: string, at: string) => (from === null ? 0 : matches(from === ':workspace_roots' ? ctx.project : from, below, at))
+      const held = places.find((x) => x.target === target)!.files
+      const stronger = [...files.profiles.values()].filter((x) => inUse(x.name)).flatMap((x) => x.entries)
+        .filter((e) => e.access !== 'deny' && !(e.base === base && e.sub === sub) && held.some((f) => weigh(e.base, e.sub, f) > weigh(base, sub, f)))
+      const out = stronger.map((e) => change(e, []))
+
+      const same = here.find((e) => e.base === base && e.sub === sub)
+      if (same?.access === 'deny') return out
+      if (same) return [...out, change(same, [isText(same) || isEnv(target) ? denyLine(target) : '"." = "deny"'])]
+      const siblings = here.filter((e) => e.base === base)
+      const table = `filesystem."${base}"`
+      // The same name can't be both one line and a table.
+      const text = siblings.find(isText)
+      if (text) return [...out, change(text, []), put(table, false, [`"." = "${text.access}"`, denyLine(target)])]
+      if (siblings.length > 0 || isEnv(target)) return [...out, put(table, siblings.length > 0, [isEnv(target) ? denyLine(target) : '"." = "deny"'])]
+      return [...out, put('filesystem', here.some(isText), [denyLine(target)])]
+    }
+
+    /** Swaps the sandbox setting for a profile that allows no more, here or in other projects. */
+    function newProfile(target: Safe): { note: string; changes: Change[] } {
+      const winner = useProfiles ? files.defaults[0] : legacy
+      const equal = (v: string) => (/^:?read-only$/.test(v) ? ':read-only' : ':workspace')
+      // With nothing set, Codex decides by folder. Only this project's own file can keep
+      // editing on here without turning it on in folders you haven't trusted.
+      const ownFile = !winner && trust?.value === 'trusted' ? files.ownFile : null
+      const file = winner?.source.file ?? ownFile ?? files.userFile
+      const parent = winner ? equal(winner.value) : ownFile ? ':workspace' : ':read-only'
+      const names = [...files.profiles.values()].map((p) => p.name as string)
+      let name = 'safer'
+      for (let i = 2; names.includes(name); i++) name = `safer-${i}`
+
+      const modes = files.sandboxModes
+      const chosen = `default_permissions = "${name}"`
+      const rank = (f: Safe) => files.order.indexOf(f)
+      // Defaults that slept under the old setting must not wake up.
+      const waking = files.defaults.filter((d) => d !== winner && (modes.some((m) => m.source.file === d.source.file) || (winner && rank(d.source.file) < rank(winner.source.file))))
+      const note = [
+        winner ? 'This swaps your sandbox setting for a permission profile, which is newer and can block single folders.' : 'This adds a permission profile, which can block single folders.',
+        winner ? '' : ownFile ? 'It goes in this project\'s file, so your other projects stay as they are.' : `It goes in your own file and keeps Codex read-only, so in every project ${escalate([]).decision === 'deny' ? 'it won\'t edit files' : 'it needs your OK to edit files'}.`,
+        !useProfiles && (files.networks.some((n) => n.value) || files.roots.length) ? 'Extra folders and network access you had turned on stop working.' : '',
+        limits.profiles ? 'Your organisation chooses which profiles are allowed, so ask them to add this one.' : '',
+      ].filter(Boolean).join(' ')
+      return {
+        note,
+        changes: [
+          ...(winner ? swap([winner], chosen) : []),
+          ...modes.filter((m) => m !== winner).flatMap((m) => swap([m], `default_permissions = "${equal(m.value)}"`)),
+          ...swap(waking, null),
+          ...(winner ? [] : [{ file, line: null, remove: null, add: [own(chosen)], where: own('at the top') }]),
+          { file, line: null, remove: null, add: [own(`[permissions.${name}]`), own(`extends = "${parent}"`), own(`[permissions.${name}.filesystem${isEnv(target) ? '.":workspace_roots"' : ''}]`), own(denyLine(target))], where: own('at the end') },
+        ],
+      }
+    }
 
     return {
       summary: { id: AGENT, name: own('Codex'), found: files.found, lookedIn: files.lookedIn },
       grants: files.found ? grants : [],
       facts: {
         servers,
-        project: files.projectSources.length ? { sources: files.projectSources, active: trust?.value === 'trusted', changes: files.projectSources.map((s) => ({ file: s.file, line: s.line, remove: s.says, add: [] })) } : null,
+        project: files.projectSources.length ? { sources: files.projectSources, active: trust?.value === 'trusted', changes: files.projectChanges } : null,
         unattended: box.kind === 'none' && approval?.value === 'never' ? [...box.sources, approval.source] : null,
       },
       fixes: {
-        anyCommand: () => fix('Turn the sandbox back on', 'Commands still run without asking inside the sandbox, but they can only change the project and can\'t use the network. They can still read most of your files.', [...boxOn(), ...dropRules(launchers)]),
+        anyCommand() {
+          const reads = box.kind === 'box' && box.reach(inside).access !== 'write'
+          const online = useProfiles ? box.kind === 'box' && box.network.on : files.networks[0]?.value === true && !reads
+          const change = reads ? 'they can\'t change files' : `they can only change the project${(useProfiles ? box.kind === 'box' : files.roots.length > 0) ? ' and folders you added' : ''}`
+          return fix(box.kind === 'none' ? 'Turn the sandbox back on' : 'Remove the rules that skip the sandbox', `Commands still run without asking inside the sandbox, but ${change}${online ? '. They can still use the network' : ' or use the network'}. They can still read most of your files.`, [...boxOn(), ...dropRules(launchers)])
+        },
         website: () => {
           const profileNets = useProfiles ? [...files.profiles.values()].filter((p) => inUse(p.name) && p.network?.value).map((p) => p.network!) : []
-          return fix('Turn off network access for commands', 'Codex will ask before a command goes online. Web search and MCP servers still work.', [...boxOn(), ...(useProfiles ? swap(profileNets, 'enabled = false') : swap(files.networks.filter((n) => n.value), 'network_access = false')), ...dropRules([...launchers, ...senders])])
+          return fix('Turn off network access for commands', `${beyond('a command goes online', 'let a command go online')} Web search and MCP servers still work.`, [...boxOn(), ...(useProfiles ? swap(profileNets, 'enabled = false') : swap(files.networks.filter((n) => n.value), 'network_access = false')), ...dropRules([...launchers, ...senders])])
         },
         secret(target) {
-          const relative = target === '.env'
-          const entry = relative ? '"**/.env*" = "deny"' : `"${target}" = "deny"`
-          const text = 'Commands in the sandbox can\'t open it. A command you approve to run outside the sandbox still could.'
+          const text = weakWindows ? 'Your Windows sandbox setting can\'t fully block single files, so TraceGuard will say "Can\'t tell" after this.' : 'Commands in the sandbox can\'t open it. A command you approve to run outside the sandbox still could.'
           const existing = useProfiles ? [...files.profiles.values()].find((p) => p.name === files.defaults[0]?.value) : undefined
-          if (existing) {
-            const table = own(`[permissions.${existing.name}.filesystem${relative ? '.":workspace_roots"' : ''}]`)
-            return fix(`Block ${target}`, text, [...dropRules(launchers), { file: existing.line.file, line: existing.line.line, remove: null, add: [own(entry)], where: own(`inside ${table}`) }])
-          }
-          const parent = (legacy?.value ?? files.defaults[0]?.value) === 'read-only' || files.defaults[0]?.value === ':read-only' ? ':read-only' : ':workspace'
-          const settings = [...files.sandboxModes, ...(useProfiles ? files.defaults : [])]
-          return fix(`Block ${target}`, `${text} This swaps your sandbox setting for a permission profile, which is newer and can block single folders.${files.networks.some((n) => n.value) || files.roots.length ? ' Your extra folders and network access need adding to the profile too.' : ''}`, [
-            ...swap(settings, null),
-            ...dropRules(launchers),
-            { file: files.userFile, line: null, remove: null, add: [own('default_permissions = "safer"')], where: own('at the top') },
-            { file: files.userFile, line: null, remove: null, add: [own('[permissions.safer]'), own(`extends = "${parent}"`), own(`[permissions.safer.filesystem${relative ? '.":workspace_roots"' : ''}]`), own(entry)], where: own('at the end') },
-          ])
+          return fix(`Block ${target}`, existing ? text : `${text} ${newProfile(target).note}`, [...dropRules(launchers), ...(existing ? denyIn(existing, target) : newProfile(target).changes)])
         },
         writeOutside() {
           const wide = useProfiles ? [...files.profiles.values()].filter((p) => inUse(p.name)).flatMap((p) => [...p.entries.filter((e) => e.access === 'write' && e.base !== ':workspace_roots' && !e.base?.startsWith(':tmp') && e.base !== ':slash_tmp'), ...p.roots]) : files.roots
-          return fix('Keep changes inside the project', 'Codex will ask before changing files elsewhere. Temporary folders stay writable.', [...boxOn(), ...swap(wide, null), ...dropRules(launchers)])
+          return fix('Keep changes inside the project', `${beyond('changing files elsewhere', 'change files elsewhere')} Temporary folders stay writable.`, [...boxOn(), ...swap(wide, null), ...dropRules(launchers)])
         },
-        unattended: () => fix('Turn the sandbox and questions back on', 'Codex will work inside the project and ask before going further. It won\'t stop you from starting it with a flag that skips both.', [...boxOn(), ...askAgain()]),
+        // Turning questions back on too would let it ask for things it is now refused.
+        unattended: () => fix('Turn the sandbox back on', 'Codex will work inside the project and refuse to go further, because it is still set not to ask. This won\'t stop you from starting it with a flag that skips the sandbox.', boxOn()),
       },
       problems: files.problems,
       cannotSee: [

@@ -323,6 +323,11 @@ export const claude: Adapter = {
     }
     const askChange = (): Change[] =>
       mode === 'unset' ? [{ file: files.userFile, line: user?.permissionsLine ?? null, remove: null, add: [own('"defaultMode": "default"')], where: own(user?.permissionsLine ? 'inside "permissions"' : 'in a new "permissions" block') }] : []
+    /** What happens to anything no rule covers, once the mode changes above are made. */
+    const rest = (what: string): string => {
+      const next = mode === 'bypassPermissions' || mode === 'unset' ? 'default' : mode
+      return next === 'dontAsk' || refuses ? `${what} will be refused.` : next === 'auto' ? `Auto mode will decide about the rest, usually without asking you.` : `${what} will ask first.`
+    }
     const shellRules = () => ['Bash', 'PowerShell'].flatMap((t) => anyCommandRules(rules, t))
     const commandChanges = () => [...modeChanges(), ...swap(shellRules(), ['"Bash(git status)"', '"Bash(npm test)"'])]
     const managedNote = (changes: Change[]) => (changes.some((c) => all.some((s) => s.scope === 'managed' && s.file === c.file)) ? ' Your organisation set part of this, so ask them to change it.' : '')
@@ -334,24 +339,28 @@ export const claude: Adapter = {
       grants: files.found ? grants : [],
       facts: {
         servers,
-        project: projectSources.length && shared ? { sources: projectSources, active: shared.active, changes: projectSources.map((s) => ({ file: s.file, line: s.line, remove: s.says, add: [] })) } : null,
+        project: projectSources.length && shared ? { sources: projectSources, active: shared.active, // Without a mode here, your own could be looser, so it is set to ask instead.
+          changes: projectSources.map((s) => ({ file: s.file, line: s.line, remove: s.says, add: s === shared.mode?.source ? [own('"defaultMode": "default"')] : [] })) } : null,
         unattended: mode === 'bypassPermissions' && !(boxed && strictOff) ? modeSources : null,
       },
       fixes: {
         anyCommand() {
           const changes = [...commandChanges(), ...askChange()]
-          return fix('Allow only the commands you use', `${several(changes)}Other commands will ask first. The ones you list still run without asking, and so do any scripts they start.`, changes)
+          return fix('Allow only the commands you use', `${several(changes)}${rest('Other commands')} The ones you list still run without asking, and so do any scripts they start.`, changes)
         },
         website() {
           const entries = anySiteRules(rules, 'allow')
-          const changes = unique([...swap(entries, ['"WebFetch(domain:docs.example.com)"']), ...(freeShell ? commandChanges() : modeChanges()), ...swap(senders, [])])
-          return fix('Allow only the sites you need', `${several(changes)}Other sites will ask first. ${freeShell ? 'Commands such as curl can reach any site too, so limit those as well.' : 'Commands you allow, such as curl, can still reach other sites.'}`, changes)
+          const changes = unique([...swap(entries, ['"WebFetch(domain:docs.example.com)"']), ...(freeShell ? commandChanges() : modeChanges()), ...swap(senders, []), ...askChange()])
+          return fix('Allow only the sites you need', `${several(changes)}${rest('Other sites')} ${freeShell ? 'Commands such as curl can reach any site too, so this limits those as well.' : 'Commands you allow might still reach other sites.'}`, changes)
         },
         secret(target) {
           const lines = target === '.env' ? ['"Read(.env)"', '"Read(.env.*)"'] : [`"Read(${target}/**)"`]
-          const line = user?.denyLine ?? user?.permissionsLine ?? null
-          const where = user?.denyLine ? 'inside "deny"' : user?.permissionsLine ? 'in a "deny" list inside "permissions"' : 'in a "deny" list inside a new "permissions" block'
-          return fix(`Block ${target}`, `Stops its file tools and simple commands such as cat. A script can still open it${freeShell ? ' while any command is allowed' : ' if you let one run'}.`, [{ file: files.userFile, line, remove: null, add: lines.map(own), where: own(where) }])
+          // Your own rules don't count when an organisation only lets its own in.
+          const into = managedOnly ? using[0] : user
+          const line = into?.denyLine ?? into?.permissionsLine ?? null
+          // At the end, because a "!" rule after it could take it back out.
+          const where = into?.denyLine ? 'at the end of "deny"' : into?.permissionsLine ? 'in a "deny" list inside "permissions"' : 'in a "deny" list inside a new "permissions" block'
+          return fix(`Block ${target}`, `Stops its file tools and simple commands such as cat. A script can still open it${shell.decision === 'allow' ? ' while any command is allowed' : ' if you let one run'}.`, [{ file: into?.file ?? files.userFile, line, remove: null, add: lines.map(own), where: own(where) }])
         },
         writeOutside() {
           const entries = rules.allow.filter((e) => ((e.tool === 'Edit' || e.tool === 'Write') && e.spec === null) || (e.tool === 'Edit' && e.spec && e.spec !== '*' && !e.hidden && !isInside(ctx, samplePath(ctx, e.spec, e.anchor), ctx.project)))
@@ -359,8 +368,9 @@ export const claude: Adapter = {
             ...entries.map((e) => ({ file: e.source.file, line: e.source.line, remove: e.source.says, add: e.spec === null ? [own(`"${e.tool}(*)"`)] : [] })),
             ...folders.map((f) => ({ file: f.source.file, line: f.source.line, remove: f.source.says, add: [] })),
             ...(freeShell ? commandChanges() : modeChanges()),
+            ...askChange(),
           ])
-          return fix('Keep edits inside the project', `${several(changes)}Edits elsewhere will ask first. Commands you allow can still write anywhere you can.`, changes)
+          return fix('Keep edits inside the project', `${several(changes)}${rest('Edits elsewhere')}${folders.length ? ' Folders you added are treated like any other folder again.' : ''} Commands you allow can still write anywhere you can.`, changes)
         },
         unattended() {
           const changes = commandChanges()
