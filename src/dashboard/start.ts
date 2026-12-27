@@ -1,6 +1,6 @@
 import type { AgentId } from '../model.ts'
 import { el, get } from './dom.ts'
-import { joinWords } from './view.ts'
+import { joinWords } from '../words.ts'
 
 export interface Listed {
   platform: string

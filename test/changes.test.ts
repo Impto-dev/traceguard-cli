@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { compare, compareText, readSaved, type Direction } from '../src/changes.ts'
+import { compareText, readSaved } from '../src/changes-text.ts'
+import { compare, type Direction } from '../src/changes.ts'
 import type { Report } from '../src/model.ts'
 import { Reader } from '../src/reader.ts'
 import { scan } from '../src/scan.ts'
@@ -14,7 +15,7 @@ const report = (sample: Sample) => scan(machine({ platform: 'linux', ...sample }
 const GIT = { [`${PROJECT}/.git/HEAD`]: '' }
 const claude = (permissions: object, files: Record<string, string> = {}) => report({ files: { ...GIT, [`${HOME}/.claude/settings.json`]: json({ permissions: { defaultMode: 'default', ...permissions } }), ...files } })
 const text = (a: Report, b: Report, width = 100) => compareText(compare(a, b), { colour: false, width })
-const found = (a: Report, b: Report, direction?: Direction) => compare(a, b).access.filter((c) => !direction || c.direction === direction).map((c) => `${c.name}: ${c.was} -> ${c.now}`)
+const found = (a: Report, b: Report, direction?: Direction) => compare(a, b).access.filter((c) => !direction || c.direction === direction).map((c) => `${c.name}: ${c.was.text} -> ${c.now.text}`)
 
 test('nothing changes when nothing changed, for every sample', () => {
   for (const [name, sample] of Object.entries(samples)) {
@@ -54,6 +55,13 @@ test('only lines that really came or went are marked', () => {
   // The mode line is in both files. It just matters for different things.
   assert.deepEqual(marked(claude({ deny: ['WebFetch'] }), claude({})), [`- ${file}: "WebFetch"`])
   assert.deepEqual(marked(claude({}), claude({ allow: ['WebFetch'] })), [`+ ${file}: "WebFetch"`])
+  // The mode line only stopped mattering, so it isn't called gone. Its value changing is another matter.
+  assert.doesNotMatch(marked(claude({ allow: ['Bash(git status)'] }), claude({ allow: ['Bash(git status)', 'Bash(*)'] })).join(), /defaultMode/)
+  assert.doesNotMatch(marked(claude({ allow: ['Bash(*)'] }), claude({})).join(), /defaultMode/)
+  const mode = (m: string) => claude({ defaultMode: m })
+  assert.deepEqual([...new Set(marked(mode('default'), mode('acceptEdits')))], [`- ${file}: "defaultMode": "default"`, `+ ${file}: "defaultMode": "acceptEdits"`])
+  // The old allow rule may still be there under the new block, so only the block is certain.
+  assert.deepEqual([...new Set(marked(claude({ allow: ['WebFetch'] }), claude({ allow: ['WebFetch'], deny: ['WebFetch(*)'] })))], [`+ ${file}: "WebFetch(*)"`])
   // Moving a rule to another list keeps its text, so the line is shown without a mark.
   const moved = text(claude({ allow: ['Bash(ls)'] }), claude({ ask: ['Bash(ls)'] }))
   assert.match(moved, /An ask rule covers it[^\n]*\n {6}~\/\.claude\/settings\.json, line \d: "Bash\(ls\)"/)
@@ -74,7 +82,7 @@ test('"can\'t tell" on either side is never called more or less', () => {
   const [a, b] = [report(samples.claudeSafe), report(samples.claudeBroken)]
   const c = compare(a, b).access
   assert.ok(c.some((x) => x.direction === 'unclear'))
-  for (const x of c) if (`${x.was}${x.now}`.includes("can't tell")) assert.equal(x.direction, 'unclear', x.name)
+  for (const x of c) if (`${x.was.text}${x.now.text}`.includes("can't tell")) assert.equal(x.direction, 'unclear', x.name)
   assert.match(text(a, b), /Could not read/)
 })
 
@@ -99,7 +107,7 @@ test('hidden commands are counted, because they can\'t be matched up', () => {
   const hidden = (n: number) => claude({ allow: Array.from({ length: n }, (_, i) => `Bash(deploy --password madeup${i})`) })
   assert.deepEqual(found(hidden(2), hidden(2)), [])
   const [change] = compare(hidden(1), hidden(2)).access
-  assert.deepEqual([change!.direction, change!.was, change!.now], ['unclear', '1 allowed', '2 allowed'])
+  assert.deepEqual([change!.direction, change!.was.text, change!.now.text], ['unclear', '1 allowed', '2 allowed'])
   assert.doesNotMatch(text(hidden(1), hidden(2)), /madeup/)
 })
 

@@ -1,9 +1,6 @@
 // Works out what to show. No page access here, so it can be tested on its own.
 import type { AgentId, Change, Finding, Fix, Grant, Report } from '../model.ts'
-
-export const joinWords = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
-export const GUESS = 'This access is a best guess. No setting says it for certain.'
-export const place = (s: { file: string; line: number | null }) => (s.line === null ? s.file : `${s.file}, line ${s.line}`)
+import { LABELS, place } from '../words.ts'
 
 export interface ReportView {
   phrases: { text: string; finding: Finding }[]
@@ -63,16 +60,6 @@ export interface Row {
 export interface Group {
   title: string
   rows: Row[]
-}
-
-const LABELS: Record<string, string> = {
-  'file:read:Project files': 'Read project files',
-  'file:write:Project files': 'Edit project files',
-  'file:read:Files outside the project': 'Read files outside the project',
-  'file:write:Files outside the project': 'Edit files outside the project',
-  'command:run:Any shell command': 'Any shell command',
-  'network:send:Any website': 'Any website',
-  'network:read:Web search': 'Web search',
 }
 
 export function accessTable(report: Report): Group[] {

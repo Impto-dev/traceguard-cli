@@ -116,6 +116,22 @@ i { flex: none; width: 12px; height: 12px; border: 2px solid currentColor; borde
 .detail h3 { font-size: 15px; font-weight: 600; color: var(--text); }
 .detail p { max-width: 68ch; }
 
+.diff { margin-top: 0; }
+.diff thead th { position: static; height: 30px; padding: 0; font-size: 13px; font-weight: 400; color: var(--quiet); box-shadow: none; }
+.diff thead th:first-child { width: auto; }
+.diff thead th:not(:first-child) { width: 172px; }
+.diff th { padding: 0 12px 0 0; }
+.diff td { padding: 6px 8px 6px 0; }
+.diff .side { display: flex; gap: 10px; align-items: center; }
+.diff .was { color: var(--quiet); }
+.diff tbody tr.lines { height: auto; border: 0; }
+.diff tbody tr.lines:hover { background: none; }
+.diff .lines td { height: auto; padding: 0 0 14px; color: var(--quiet); }
+.diff .lines code { color: var(--text); }
+.diff .lines .cut { color: var(--red); }
+.diff .lines .new { color: var(--green); }
+.diff + .diff { margin-top: 20px; }
+
 .pick { margin-top: 28px; }
 .pick label { display: block; margin-bottom: 8px; font-weight: 600; }
 .box { display: flex; flex-wrap: wrap; gap: 8px 12px; }
@@ -161,6 +177,8 @@ h1:focus { outline: none; }
   td button { gap: 6px; padding: 0 6px; font-size: 13px; }
   thead th { font-size: 13px; }
   /* Three agents side by side only fit with the dot above the word. */
+  .diff thead th:not(:first-child) { width: 96px; }
+  .diff .side { gap: 6px; font-size: 13px; }
   .many thead th:first-child { width: 27%; }
   .many thead th:not(:first-child) { padding: 0 5px; }
   .many td button { flex-direction: column; justify-content: center; align-items: flex-start; gap: 3px; padding: 6px 5px; line-height: 1.25; }

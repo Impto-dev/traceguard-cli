@@ -55,7 +55,7 @@ async function show(browser: Browser, server: Dashboard, options: BrowserContext
   view.setDefaultTimeout(20000)
   const page = await view.newPage()
   page.on('request', (r) => {
-    if (!r.url().startsWith(`http://127.0.0.1:${server.port}/`) && !r.url().startsWith('data:')) trouble.push(`request to ${r.url()}`)
+    if (!r.url().startsWith(`http://127.0.0.1:${server.port}/`) && !/^(data:|blob:http:\/\/127\.0\.0\.1:)/.test(r.url())) trouble.push(`request to ${r.url()}`)
   })
   page.on('pageerror', (e) => trouble.push(`error: ${e.message}`))
   page.on('console', (m) => {

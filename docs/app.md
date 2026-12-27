@@ -33,6 +33,10 @@ The start screen lists the projects that Claude Code and Codex already know. Typ
 
 A project isn't listed if its path looks like it holds a secret. You can still paste its path.
 
+## See what changed
+
+Open **What changed** and choose **Save this report**. Your browser saves a file. Later, pick the same project, choose that file there, and see what each agent can do more or less than before. TraceGuard keeps no copy, so keep the file somewhere private.
+
 ## Stop it
 
 Choose **Quit**, or close its last tab. It stops a few seconds later. Refreshing the page or leaving the tab in the background doesn't stop it.

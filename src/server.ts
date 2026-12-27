@@ -14,6 +14,12 @@ const FILES: Record<string, [file: string, type: string]> = {
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/access.js': ['access.js', 'text/javascript; charset=utf-8'],
+  '/changed.js': ['changed.js', 'text/javascript; charset=utf-8'],
+  // Shared with the command line, so the build copies them next to the page.
+  '/changes.js': ['changes.js', 'text/javascript; charset=utf-8'],
+  '/model.js': ['model.js', 'text/javascript; charset=utf-8'],
+  '/safe.js': ['safe.js', 'text/javascript; charset=utf-8'],
+  '/words.js': ['words.js', 'text/javascript; charset=utf-8'],
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
   '/start.js': ['start.js', 'text/javascript; charset=utf-8'],
   '/view.js': ['view.js', 'text/javascript; charset=utf-8'],

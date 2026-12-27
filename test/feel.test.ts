@@ -34,6 +34,8 @@ describe('Feel', { concurrency: 2 }, () => {
       await report(o.page)
       await o.page.click('summary')
       assert.deepEqual(await misses(o.page, 'nav button, #rescan, #back, #quit, .more .link'), [])
+      await o.page.click('#tab-changed')
+      assert.deepEqual(await misses(o.page, 'nav button, #save, #choose'), [])
       await o.close()
     })
   }

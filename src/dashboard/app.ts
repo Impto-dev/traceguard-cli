@@ -1,8 +1,10 @@
 import type { AgentId, Finding, Fix, Report, Source } from '../model.ts'
 import { drawAccess } from './access.ts'
+import { drawChanged, forget } from './changed.ts'
 import { el, get, type Child } from './dom.ts'
 import { drawStart, header, type Listed, type Pick } from './start.ts'
-import { byPlace, copyText, GUESS, joinWords, place, reportView } from './view.ts'
+import { GUESS, joinWords, place } from '../words.ts'
+import { byPlace, copyText, reportView } from './view.ts'
 
 // --- Session token: taken from the address bar, then removed from it ---
 const KEY = 'traceguard-token'
@@ -20,7 +22,8 @@ const PROJECT = 'traceguard-project'
 let visit = 0
 
 let report: Report | null = null
-let tab: 'report' | 'access' = 'report'
+const TABS = ['report', 'access', 'changed'] as const
+let tab: (typeof TABS)[number] = 'report'
 let chosen = 0
 let stopped = false
 
@@ -165,6 +168,7 @@ function keepOpen() {
 async function start(move: boolean) {
   const mine = ++visit
   report = null
+  forget()
   sessionStorage.removeItem(PROJECT)
   document.title = 'TraceGuard'
   try {
@@ -294,15 +298,16 @@ function drawReport(r: Report): Child[] {
 
 function draw() {
   if (!report) return
-  for (const name of ['report', 'access'] as const) {
+  for (const name of TABS) {
     if (name === tab) get(`tab-${name}`).setAttribute('aria-current', 'page')
     else get(`tab-${name}`).removeAttribute('aria-current')
   }
   const access = tab === 'access' && report.agents.some((a) => a.found)
-  get('main').replaceChildren(...(access ? drawAccess(report, sourceList, say) : drawReport(report)).filter((c): c is Node => c instanceof Node))
+  const shown = tab === 'changed' ? drawChanged(report, draw, say) : access ? drawAccess(report, sourceList, say) : drawReport(report)
+  get('main').replaceChildren(...shown.filter((c): c is Node => c instanceof Node))
 }
 
-for (const name of ['report', 'access'] as const) {
+for (const name of TABS) {
   const button = get(`tab-${name}`)
   button.dataset.text = button.textContent!
   button.addEventListener('click', () => {

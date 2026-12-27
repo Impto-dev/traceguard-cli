@@ -1,9 +1,9 @@
-// Takes screenshots of made-up data: node test/shots.ts <folder> [report|access|readme|start]
+// Takes screenshots of made-up data: node test/shots.ts <folder> [report|access|changed|readme|start]
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { appMachine } from './app-samples.ts'
 import { launch, open, openApp } from './browser.ts'
-import { HOME, samples, type Sample } from './samples.ts'
+import { changed, HOME, samples, saved, type Sample } from './samples.ts'
 
 const [folder = 'shots', tab = 'report'] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
@@ -22,6 +22,23 @@ if (tab === 'start') {
       if (o.trouble.length) console.log(state, width, o.trouble)
       await o.close()
     }
+  }
+  await browser.close()
+  process.exit()
+}
+if (tab === 'changed') {
+  const { after, before } = changed()
+  for (const width of [1280, 360]) {
+    const o = await open(browser, after, { viewport: { width, height: 900 } })
+    await o.page.click('#tab-changed')
+    await o.page.screenshot({ path: join(folder, `changed-first-${width}.png`), fullPage: true })
+    for (const [name, text] of [['wrong', 'x'], ['more', saved(before)], ['same', saved(after)]] as const) {
+      await o.page.setInputFiles('#saved', { name: 'before.json', mimeType: 'application/json', buffer: Buffer.from(text) })
+      await o.page.waitForSelector(name === 'wrong' ? '.wrong' : name === 'more' ? '.diff' : 'h1:has-text("Nothing changed")')
+      await o.page.screenshot({ path: join(folder, `changed-${name}-${width}.png`), fullPage: true })
+    }
+    if (o.trouble.length) console.log(width, o.trouble)
+    await o.close()
   }
   await browser.close()
   process.exit()

@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { parseArgs } from 'node:util'
-import { compare, compareText, readSaved } from './changes.ts'
+import { compareText, readSaved } from './changes-text.ts'
+import { compare } from './changes.ts'
 import type { ScanContext } from './context.ts'
 import type { Report } from './model.ts'
 import { Reader } from './reader.ts'

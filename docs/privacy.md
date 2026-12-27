@@ -14,7 +14,7 @@ If the project is part of a larger repository, it also checks the folders above 
 
 - **Open secret files.** For `.env` files, private keys, cloud credentials and Codex's `auth.json`, it only checks that they exist.
 - **Show a secret.** It hides values as soon as it reads a settings file, and shows only the type, file and line.
-- **Change anything.** It writes no files. A report is saved only if you save it yourself.
+- **Change anything.** It writes no files. A report is saved only if you save it yourself. A saved report that you choose in the dashboard is read inside the page and forgotten when you close it.
 - **Run what it finds.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
 
 The double-click version first reads only the project paths in `~/.claude.json` and Codex's `config.toml`, to list your projects. It scans one only after you pick it. It won't open a folder on another computer, because even looking would contact that computer.

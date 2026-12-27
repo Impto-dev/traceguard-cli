@@ -1,15 +1,23 @@
-// What changed between a report saved earlier and a new scan.
+// What changed between a report saved earlier and a new scan. The page uses this too, so it only works on data.
 import { grantProblems, SCHEMA_VERSION, type AgentId, type Finding, type Grant, type Report, type Source } from './model.ts'
-import type { Reader } from './reader.ts'
-import { joinWords, nameOf, place, writer, type TextOptions } from './terminal.ts'
+import { visible } from './safe.ts'
+import { joinWords, nameOf } from './words.ts'
 
 export type Direction = 'more' | 'less' | 'unclear'
+export interface Side {
+  /** Null when it stands for several things at once. */
+  state: Grant['decision'] | 'none' | null
+  sandboxed: boolean
+  text: string
+}
 export interface AccessChange {
   agent: AgentId
   name: string
   direction: Direction
-  was: string
-  now: string
+  was: Side
+  now: Side
+  /** The rows of the new report that decide this. */
+  grants: string[]
   /** Why it is like this now. */
   reason: string
   /** Settings that had a say and are no longer in the files, and the other way round. */
@@ -32,14 +40,14 @@ const isText = (v: unknown) => typeof v === 'string'
 const isSource = (v: unknown) => isObject(v) && isText(v.file) && isText(v.says) && (v.line === null || typeof v.line === 'number')
 const isListOf = (v: unknown, test: (item: unknown) => boolean) => Array.isArray(v) && v.every(test)
 
-/** Returns the report, or what is wrong. The message never repeats the file or its path. */
-export function readSaved(reader: Reader, file: string): Report | string {
-  const read = reader.read(file, true)
-  if (read.status === 'missing') return "TraceGuard can't find that saved report."
-  if (read.status === 'unreadable') return `TraceGuard can't open that saved report. ${read.why}`
+export const NOT_A_REPORT = "That file isn't a report this version of TraceGuard can read."
+
+/** Null when the text isn't a report. */
+export function parseSaved(text: string): Report | null {
   let r: unknown
   try {
-    r = JSON.parse(read.text)
+    // Someone may have edited the file, so marks that disguise text go here too.
+    r = JSON.parse(text, (_, v: unknown) => (typeof v === 'string' ? visible(v) : v))
   } catch {
     // The parser's own message would quote the file.
     r = null
@@ -50,7 +58,7 @@ export function readSaved(reader: Reader, file: string): Report | string {
     isListOf(r.grants, (g) => isObject(g) && isListOf(g.sources, isSource) && grantProblems(g).length === 0) &&
     isListOf(r.findings, (f) => isObject(f) && isText(f.id) && isText(f.agent) && isText(f.title) && isListOf(f.sources, isSource)) &&
     isListOf(r.problems, isObject)
-  return ok ? (r as unknown as Report) : "That file isn't a report this version of TraceGuard can read. Save one with: traceguard-cli scan --json > before.json"
+  return ok ? (r as unknown as Report) : null
 }
 
 // --- Comparing ---
@@ -68,8 +76,32 @@ function wider(g: Grant): string {
 
 const level = (g: Grant | undefined) => (!g || g.decision === 'deny' ? 0 : g.decision === 'ask' ? 1 : g.sandboxed ? 2 : 3)
 const words = (g: Grant | undefined) => (!g ? 'not connected' : { allow: g.sandboxed ? 'allowed inside its sandbox' : 'allowed', ask: 'asks first', deny: 'blocked', unknown: "can't tell" }[g.decision])
+const side = (g: Grant | undefined): Side => ({ state: g?.decision ?? 'none', sandboxed: g?.decision === 'allow' && g.sandboxed, text: words(g) })
+const several = (text: string): Side => ({ state: null, sandboxed: false, text })
 /** Lines that appear nowhere in the other report. A line that only stopped mattering was not removed. */
 const missing = (from: readonly Source[], other: Report, id: AgentId) => from.filter((s) => !other.grants.some((g) => g.agent === id && g.sources.some((o) => o.file === s.file && o.says === s.says)))
+
+const settingOf = (s: Source) => /^"?([\w.-]+)"?\s*[:=]\s/.exec(s.says)?.[1]
+/**
+ * The lines that really came or went. A report only lists lines that decide something, so a line can
+ * vanish from it because another one now outranks it. Those are not called new or gone.
+ */
+function moved(was: Grant | undefined, now: Grant | undefined, before: Report, after: Report, id: AgentId) {
+  if (was?.decision === 'unknown' || now?.decision === 'unknown') return { gone: [], added: [] }
+  const [old, fresh] = [was?.sources ?? [], now?.sources ?? []]
+  // A setting such as "defaultMode" counts when its value changed, or when nothing at all was set on the other side.
+  const sure = (other: readonly Source[]) => (s: Source) => {
+    const name = settingOf(s)
+    return name === undefined || other.length === 0 || other.some((o) => o.file === s.file && settingOf(o) === name)
+  }
+  const gone = missing(old, after, id).filter(sure(fresh))
+  const added = missing(fresh, before, id).filter(sure(old))
+  // A stricter rule hides a looser one, so only the stricter side is certain. A changed setting has both.
+  const rules = (list: Source[]) => list.some((s) => settingOf(s) === undefined)
+  const settings = (list: Source[]) => list.filter((s) => settingOf(s) !== undefined)
+  if (rules(gone) && rules(added)) return level(now) > level(was) ? { gone, added: settings(added) } : { gone: settings(gone), added }
+  return { gone, added }
+}
 
 export function compare(before: Report, after: Report): Changes {
   const access: AccessChange[] = []
@@ -84,8 +116,8 @@ export function compare(before: Report, after: Report): Changes {
       const unclear = was?.decision === 'unknown' || now?.decision === 'unknown'
       if (unclear ? was?.decision === now?.decision : level(was) === level(now)) continue
       access.push({
-        agent: id, name: nameOf(row), direction: unclear ? 'unclear' : level(now) > level(was) ? 'more' : 'less', was: words(was), now: words(now),
-        reason: now?.reason ?? 'This server is no longer in the settings.', gone: missing(was?.sources ?? [], after, id), added: missing(now?.sources ?? [], before, id), sources: now?.sources ?? [],
+        agent: id, name: nameOf(row), direction: unclear ? 'unclear' : level(now) > level(was) ? 'more' : 'less', was: side(was), now: side(now), grants: now ? [now.id] : [],
+        reason: now?.reason ?? 'This server is no longer in the settings.', ...moved(was, now, before, after, id), sources: now?.sources ?? [],
       })
     }
     // Hidden commands are only known by their file, so TraceGuard can count them but not match them up.
@@ -104,82 +136,44 @@ export function compare(before: Report, after: Report): Changes {
     })) || 'none'
     for (const file of new Set([...oldHidden.keys(), ...newHidden.keys()])) {
       const [was, now] = [tally(oldHidden.get(file)), tally(newHidden.get(file))]
-      if (was !== now) access.push({ agent: id, name: `Hidden commands in ${file}`, direction: 'unclear', was, now, reason: 'They look like they hold a secret, so TraceGuard can count them but not compare them.', gone: [], added: [], sources: [] })
+      if (was !== now) access.push({ agent: id, name: `Hidden commands in ${file}`, direction: 'unclear', was: several(was), now: several(now), grants: [], reason: 'They look like they hold a secret, so TraceGuard can count them but not compare them.', gone: [], added: [], sources: [] })
     }
   }
   const has = (r: Report, f: Finding) => r.findings.some((x) => x.id === f.id)
   return { before, after, access, newRisks: after.findings.filter((f) => !has(before, f)), goneRisks: before.findings.filter((f) => !has(after, f)) }
 }
 
-// --- Showing it ---
-export function compareText({ before, after, access, newRisks, goneRisks }: Changes, options: TextOptions): string {
-  const { out, say, bold, red, green, dim } = writer(options)
-  const when = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(before.scannedAt)
+/** The main sentence, and what to know before trusting the rest. */
+export function summary({ before, after, access, newRisks, goneRisks }: Changes): { title: string; notes: string[] } {
   const found = (r: Report, id: string) => r.agents.find((a) => a.id === id)?.found
   const joined = after.agents.filter((a) => a.found && !found(before, a.id))
   const left = before.agents.filter((a) => a.found && !found(after, a.id))
-  const of = (d: Direction) => access.filter((c) => c.direction === d)
-  const who = (list: AccessChange[]) => joinWords(after.agents.filter((a) => list.some((c) => c.agent === a.id)).map((a) => a.name))
-
-  say('TraceGuard', 0, bold)
-  say(`${after.project}, compared with the report saved ${when ? `on ${when[1]} at ${when[2]} UTC` : 'earlier'}`, 0, dim)
-  say()
-  if (of('more').length > 0) say(`${who(of('more'))} can do more than before.`, 0, bold)
-  else if (newRisks.length > 0) say(`${newRisks.length === 1 ? '1 new risk' : `${newRisks.length} new risks`} since then.`, 0, bold)
-  else if (joined.length > 0) say(`${joinWords(joined.map((a) => a.name))} ${joined.length === 1 ? 'is' : 'are'} new here.`, 0, bold)
-  else if (of('unclear').length > 0) say("Something changed, but TraceGuard can't tell if it gives more access.", 0, bold)
-  else if (of('less').length > 0) say(`${who(of('less'))} can do less than before.`, 0, bold)
-  else if (goneRisks.length > 0 || left.length > 0) say('Less to worry about than before.', 0, bold)
-  else say('Nothing changed in the access TraceGuard can see.', 0, bold)
-  if (before.tool.version !== after.tool.version) say(`The saved report is from TraceGuard ${before.tool.version} and this is ${after.tool.version}. Some differences may come from TraceGuard itself.`)
-  for (const a of joined) say(before.agents.some((b) => b.id === a.id) ? `${a.name} was not found before. Scan to see everything it can do.` : `The saved report is too old to cover ${a.name}. Scan to see everything it can do.`)
-  for (const a of left) say(`${a.name} was found before, but not now.`)
-
-  const risks = (title: string, list: Finding[], style: (t: string) => string, where: boolean) => {
-    if (list.length === 0) return
-    say()
-    say(`${title} (${list.length})`, 0, bold)
-    for (const f of list) {
-      say(`- ${f.title}`, 2, style)
-      if (where) for (const s of f.sources) say(`${place(s)}: ${s.says}`, 4)
-    }
+  const who = (d: Direction) => joinWords(after.agents.filter((a) => access.some((c) => c.direction === d && c.agent === a.id)).map((a) => a.name))
+  const title = who('more') ? `${who('more')} can do more than before.`
+    : newRisks.length > 0 ? `${newRisks.length === 1 ? '1 new risk' : `${newRisks.length} new risks`} since then.`
+    : joined.length > 0 ? `${joinWords(joined.map((a) => a.name))} ${joined.length === 1 ? 'is' : 'are'} new here.`
+    : who('unclear') ? "Something changed, but TraceGuard can't tell if it gives more access."
+    : who('less') ? `${who('less')} can do less than before.`
+    : goneRisks.length > 0 || left.length > 0 ? 'Less to worry about than before.'
+    : 'Nothing changed in the access TraceGuard can see.'
+  return {
+    title,
+    notes: [
+      ...(before.tool.version === after.tool.version ? [] : [`The saved report is from TraceGuard ${before.tool.version} and this is ${after.tool.version}. Some differences may come from TraceGuard itself.`]),
+      ...joined.map((a) => `${before.agents.some((b) => b.id === a.id) ? `${a.name} was not found before.` : `The saved report is too old to cover ${a.name}.`} The normal report shows everything it can do.`),
+      ...left.map((a) => `${a.name} was found before, but not now.`),
+    ],
   }
-  const section = (title: string, list: AccessChange[]) => {
-    if (list.length === 0) return
-    say()
-    say(`${title} (${list.length})`, 0, bold)
-    for (const agent of after.agents) {
-      // Things that changed for the same reason are listed together.
-      const groups = new Map<string, AccessChange[]>()
-      for (const c of list.filter((x) => x.agent === agent.id)) {
-        const key = JSON.stringify([c.reason, c.gone, c.added, c.sources])
-        groups.set(key, [...(groups.get(key) ?? []), c])
-      }
-      if (groups.size === 0) continue
-      say()
-      say(agent.name, 2)
-      for (const [i, group] of [...groups.values()].entries()) {
-        if (i > 0) say()
-        for (const c of group) say(`${c.name}: was ${c.was}, now ${c.now}`, 4)
-        const { reason, gone, added, sources } = group[0]!
-        say(reason, 6, dim)
-        for (const s of gone) say(`- ${place(s)}: ${s.says}`, 6, red)
-        for (const s of added) say(`+ ${place(s)}: ${s.says}`, 6, green)
-        if (gone.length + added.length === 0) for (const s of sources) say(`${place(s)}: ${s.says}`, 6)
-      }
-    }
-  }
-  risks('New risks', newRisks, red, true)
-  section('More access', of('more'))
-  section("Can't tell", of('unclear'))
-  section('Less access', of('less'))
-  risks('Risks that are gone', goneRisks, (t) => t, false)
-  if (after.problems.length > 0) {
-    say()
-    say('Could not read', 0, bold)
-    for (const p of after.problems) say(`${place(p)}: ${p.why}`, 2)
-  }
-  say()
-  say('This compares settings, not what an agent did. It misses what a scan misses, and changes inside hidden values.', 0, dim)
-  return `${out.join('\n')}\n`
 }
+
+/** Changes with the same cause, listed together. */
+export function byCause(list: AccessChange[], cause = (c: AccessChange): unknown => [c.reason, c.gone, c.added, c.sources]): AccessChange[][] {
+  const groups = new Map<string, AccessChange[]>()
+  for (const c of list) {
+    const key = JSON.stringify([c.agent, cause(c)])
+    groups.set(key, [...(groups.get(key) ?? []), c])
+  }
+  return [...groups.values()]
+}
+
+export const LIMITS = 'This compares settings, not what an agent did. It misses what a scan misses, and changes inside hidden values.'

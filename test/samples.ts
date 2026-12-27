@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ScanContext } from '../src/context.ts'
 import { Reader } from '../src/reader.ts'
+import { scan } from '../src/scan.ts'
 import { guardedFs, makeTree } from './helpers.ts'
 
 const json = (value: unknown) => JSON.stringify(value, null, 2)
@@ -197,5 +198,21 @@ export function machine(sample: Sample): Machine {
       system: { claude: path(CLAUDE_SYSTEM), codex: path(CODEX_SYSTEM) },
       reader: new Reader(guardedFs(root)),
     },
+  }
+}
+
+/** What `scan --json` gives for a made-up computer. */
+export const saved = (sample: Sample) => JSON.stringify(scan(machine({ platform: 'linux', ...sample }).context), null, 2)
+
+/** The same computer earlier and later: more access, less access, and one agent that stayed the same. */
+export function changed(): { before: Sample; after: Sample } {
+  const claude = (permissions: object, servers: object): Record<string, string> => ({
+    ...samples.codexSafe.files,
+    [`${HOME}/.claude/settings.json`]: JSON.stringify({ permissions: { defaultMode: 'default', ...permissions } }, null, 2),
+    [`${PROJECT}/.mcp.json`]: JSON.stringify({ mcpServers: servers }, null, 2),
+  })
+  return {
+    before: { files: claude({ allow: ['Bash(git status)'], deny: ['Read(~/.ssh/**)'] }, { notes: { command: 'npx', args: ['-y', 'notes-mcp'] } }) },
+    after: { files: claude({ allow: ['Bash(git status)', 'Bash(*)'], deny: ['WebSearch'] }, {}) },
   }
 }

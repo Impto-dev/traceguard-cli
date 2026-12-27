@@ -55,7 +55,9 @@ TraceGuard never edits your files. Copy the fix, change the file yourself, then 
 
 ## See what changed
 
-First save a report. Keep it outside the project, so it isn't shared by accident:
+In the dashboard, open **What changed** and choose **Save this report**. Your browser saves a file. Later, open the same project, choose that file there, and see what each agent can do more or less than before. The file is read inside the page and never sent anywhere.
+
+You can do the same in a terminal. First save a report. Keep it outside the project, so it isn't shared by accident:
 
 ```sh
 traceguard-cli scan --json --project path/to/your/project > before.json
@@ -67,7 +69,7 @@ Later, compare it with your settings now:
 traceguard-cli compare before.json --project path/to/your/project
 ```
 
-It lists new risks, then what each agent can do more or less than before. `+` marks a setting that is new and `-` marks one that is gone. If either report says "Can't tell", so does the comparison.
+It lists new risks, then what each agent can do more or less than before. `+` marks a setting that is new and `-` marks one that is gone. A setting that may only have been overruled is not marked. If either report says "Can't tell", so does the comparison.
 
 - Update TraceGuard first and save a new report, because versions can read the same setting differently.
 - It can't see changes inside a hidden value.

@@ -16,6 +16,7 @@ if (existsSync(at('src', 'dashboard'))) {
   const fonts = at('dist', 'dashboard', 'fonts')
   mkdirSync(fonts, { recursive: true })
   for (const file of ['index.html', 'style.css']) cpSync(at('src', 'dashboard', file), at('dist', 'dashboard', file))
+  for (const file of ['changes.js', 'model.js', 'safe.js', 'words.js']) cpSync(at('dist', file), at('dist', 'dashboard', file))
   const pkg = at('node_modules', '@fontsource', 'public-sans')
   for (const weight of [400, 500, 600]) {
     const name = `public-sans-latin-${weight}-normal.woff2`
