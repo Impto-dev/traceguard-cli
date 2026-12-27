@@ -81,6 +81,9 @@ describe('Start screen', { concurrency: 4 }, () => {
     await o.page.click('#rescan')
     await o.page.goBack()
     await o.page.waitForSelector('.project')
+    // Longer than the wait before "Reading your settings…" shows, which must not appear on the list.
+    await o.page.evaluate(() => new Promise((r) => setTimeout(r, 500)))
+    assert.equal(await o.page.innerText('#scope'), '')
     const answered = o.page.waitForResponse('**/api/open')
     release()
     await answered

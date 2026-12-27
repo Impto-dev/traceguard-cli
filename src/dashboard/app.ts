@@ -43,7 +43,11 @@ function stop(text = WORDS.stopped) {
 
 /** Says it is reading, but only when that takes long enough to notice. Returns how to stop saying it. */
 function reading(): () => void {
-  const timer = setTimeout(() => (get('scope').textContent = 'Reading your settings…'), 300)
+  const mine = visit
+  const timer = setTimeout(() => {
+    // Not after someone has gone back to the list.
+    if (mine === visit) get('scope').textContent = 'Reading your settings…'
+  }, 300)
   return () => clearTimeout(timer)
 }
 let scannedTimer = 0
