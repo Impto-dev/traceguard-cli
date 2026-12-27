@@ -1,0 +1,377 @@
+import * as path from 'node:path'
+import { isInside, isWindows, normal, show, type ScanContext } from '../context.ts'
+import { grantId, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
+import { HIDDEN, own, type Safe } from '../safe.ts'
+import { LAUNCHERS, pathGlob } from './claude-rules.ts'
+import { loadCodex, type Access, type PathEntry, type Profile } from './codex-load.ts'
+import { covers, type PrefixRule } from './codex-rules.ts'
+import { secretPlaces } from './secrets.ts'
+import type { Adapter, AgentScan, ServerFact } from './types.ts'
+
+const AGENT = 'codex'
+
+interface Verdict {
+  decision: Decision
+  sources: Source[]
+  confidence: Confidence
+  reason: string
+  sandboxed?: boolean
+}
+
+type Reach = { access: Access | null; sources: Source[]; guessed?: boolean }
+
+/** What the sandbox lets commands do. */
+interface Box {
+  kind: 'none' | 'box' | 'unknown'
+  /** The settings that chose it. */
+  sources: Source[]
+  guessed: boolean
+  reach(target: string): Reach
+  network: { on: boolean; sources: Source[] }
+  why: string
+}
+
+const SENDERS = /^(curl|wget|http|https|xh|nc|ncat|netcat)$/i
+
+export const codex: Adapter = {
+  id: AGENT,
+  scan(ctx: ScanContext): AgentScan {
+    const files = loadCodex(ctx)
+    const limits = files.requirements
+    const trust = files.trust
+    const inside = path.join(ctx.project, 'traceguard-sample', 'file.txt')
+    const outside = path.join(path.dirname(ctx.project), 'traceguard-sample-outside', 'file.txt')
+    const weakWindows = isWindows(ctx) && files.windowsSandbox?.value === 'unelevated'
+
+    // --- Which permission system is in use? ---
+    const legacy = files.sandboxModes[0]
+    const useProfiles = limits.profiles !== null || (!legacy && files.defaults.length > 0)
+    const box = files.broken ? unknownBox('A config file could not be read, and it might change this.') : useProfiles ? profileBox() : legacyBox()
+
+    function unknownBox(why: string, sources: Source[] = []): Box {
+      return { kind: 'unknown', sources, guessed: true, reach: () => ({ access: null, sources }), network: { on: false, sources }, why }
+    }
+    function noBox(sources: Source[]): Box {
+      if (limits.denyRead.length) return unknownBox('Your organisation blocks reading some files, so Codex picks a stricter setting than this.', [limits.denyRead[0]!.source, ...sources])
+      return { kind: 'none', sources, guessed: false, reach: () => ({ access: 'write', sources }), network: { on: true, sources }, why: '' }
+    }
+    function legacyBox(): Box {
+      let mode = legacy?.value as string | undefined
+      let sources = legacy ? [legacy.source] : []
+      if (!mode) {
+        // Out of the box, Codex picks a sandbox by looking at the folder.
+        if (trust?.value === 'trusted') [mode, sources] = ['workspace-write', [trust.source]]
+        else if (trust || !files.inGit) mode = 'read-only'
+        else return { ...unknownBox('No sandbox is set. Codex picks one when you first open the folder.'), reach: (t) => ({ access: 'read', sources: [], guessed: !isInside(ctx, t, ctx.project) }) }
+      }
+      const allowed = limits.sandboxes
+      if (allowed && !allowed.value.includes(own(mode))) return unknownBox('Your organisation does not allow this sandbox setting, so Codex picks another.', [allowed.source, ...sources])
+      if (mode === 'danger-full-access') return noBox(sources)
+      const network = files.networks[0]
+      const writes = mode === 'workspace-write'
+      return {
+        kind: 'box', sources, guessed: !legacy, why: '',
+        reach: (target) => {
+          const denied = limits.denyRead.find((d) => matches(d.value, '.', target))
+          if (denied) return { access: 'deny', sources: [denied.source] }
+          if (writes && isInside(ctx, target, ctx.project)) return { access: 'write', sources, guessed: !legacy }
+          const root = writes ? files.roots.find((r) => r.full && isInside(ctx, target, r.full)) : undefined
+          return root ? { access: 'write', sources: [root.source] } : { access: 'read', sources, guessed: !legacy }
+        },
+        network: writes && network ? { on: network.value, sources: network.value ? [network.source] : [...sources, network.source] } : { on: false, sources },
+      }
+    }
+
+    /** A profile and its parents, nearest first. The last one is always built in, or null. */
+    function profileBox(): Box {
+      const chosen = files.defaults[0]
+      const allowed = limits.profiles
+      if (!chosen) return unknownBox('Your organisation limits permission profiles, and no profile is chosen.', allowed ? [allowed.source] : [])
+      if (allowed && !allowed.value.includes(chosen.value)) return unknownBox('Your organisation does not allow this profile, so Codex picks another.', [allowed.source, chosen.source])
+      if (chosen.value === ':danger-full-access') return noBox([chosen.source])
+      const chain: Profile[] = []
+      let next = chosen
+      while (!next.value.startsWith(':')) {
+        const p = [...files.profiles.values()].find((x) => x.name === next.value)
+        if (!p || p.name === HIDDEN || chain.includes(p)) return unknownBox('The permission profile it uses could not be found.', [next.source])
+        chain.push(p)
+        if (!p.extends) break
+        next = p.extends
+      }
+      const builtIn = next.value.startsWith(':') ? next : null
+      if (builtIn && builtIn.value !== ':workspace' && builtIn.value !== ':read-only') return unknownBox('TraceGuard does not know this permission profile.', [builtIn.source])
+      // A child's entry replaces the same entry in its parent.
+      const entries: PathEntry[] = []
+      for (const p of chain) for (const e of p.entries) if (e.base === null || !entries.some((x) => x.base === e.base && x.sub === e.sub)) entries.push(e)
+      const roots = [ctx.project, ...chain.flatMap((p) => p.roots.map((r) => r.value as string))]
+      const network = chain.map((p) => p.network).find((n) => n !== null)
+      const rank = { read: 0, write: 1, deny: 2 }
+      const reach = (target: string): Reach => {
+        const managed = limits.denyRead.find((d) => matches(d.value, '.', target))
+        if (managed) return { access: 'deny', sources: [managed.source] }
+        let best: { access: Access; weight: number; sources: Source[]; guessed: boolean } | null = null
+        const offer = (access: Access, weight: number, source: Source, guessed = false) => {
+          if (!best || weight > best.weight || (weight === best.weight && rank[access] > rank[best.access])) best = { access, weight, sources: [source], guessed }
+        }
+        for (const e of entries) {
+          if (e.base === null) continue
+          for (const base of e.base === ':workspace_roots' ? roots : [e.base]) {
+            const weight = matches(base, e.sub, target)
+            if (weight) offer(e.access, weight, e.source)
+          }
+        }
+        if (builtIn) {
+          offer('read', 1, builtIn.source, !isInside(ctx, target, ctx.project))
+          if (builtIn.value === ':workspace') for (const root of roots) if (isInside(ctx, target, root)) offer('write', depth(root), builtIn.source)
+        }
+        return best ?? { access: null, sources: [chain.at(-1)?.filesystem ?? chain[0]!.line] }
+      }
+      return {
+        kind: 'box', sources: [chosen.source], guessed: false, reach, why: '',
+        network: network ? { on: network.value, sources: [network.source] } : { on: false, sources: [builtIn?.source ?? chain.at(-1)!.line] },
+      }
+    }
+
+    function depth(p: string): number {
+      return normal(ctx, p).split('/').filter(Boolean).length + 1
+    }
+    /** How exactly a path setting covers a target. Zero means it doesn't. */
+    function matches(base: string, sub: string, target: string): number {
+      if (base === ':root') return 1
+      if (base.startsWith(':')) return 0
+      const full = normal(ctx, base.replace(/^~(?=[\\/]|$)/, () => ctx.home))
+      const text = sub === '.' ? full : `${full}/${normal(ctx, sub)}`
+      const at = normal(ctx, target)
+      if (!/[*?]/.test(text)) return isInside(ctx, at, text) ? depth(text) : 0
+      // Wildcards can name one file, so they count as exact as the file itself.
+      return new RegExp(`^${pathGlob(text)}(?:/.*)?$`).test(at) ? depth(at) : 0
+    }
+
+    // --- What happens when something needs more than the sandbox gives ---
+    const approval = files.approvals[0]
+    const strict = trust?.value === 'untrusted' && !approval
+    const escalate = (sources: Source[], category = 'sandbox_approval'): Verdict => {
+      const reviewer = files.reviewer
+      const policy = approval ? [approval.source] : strict ? [trust!.source] : []
+      if (files.broken) return { decision: 'unknown', sources: [], confidence: 'unknown', reason: box.why }
+      if (limits.approvals && approval && !limits.approvals.value.includes(approval.value)) return { decision: 'unknown', sources: [...sources, limits.approvals.source, ...policy], confidence: 'unknown', reason: 'Your organisation does not allow this approval setting, so Codex picks another.' }
+      if (approval?.value === 'never') return { decision: 'deny', sources: [...sources, ...policy], confidence: 'known', reason: 'The settings don\'t allow it, and Codex is set never to ask.' }
+      const off = files.granular.get(category)
+      if (off && !off.value) return { decision: 'deny', sources: [...sources, off.source], confidence: 'known', reason: 'Codex is set to refuse this instead of asking.' }
+      if (reviewer?.value === 'auto_review') return { decision: 'unknown', sources: [...sources, reviewer.source], confidence: 'unknown', reason: 'A second AI reviews these requests instead of you.' }
+      return { decision: 'ask', sources: [...sources, ...policy], confidence: 'known', reason: strict ? 'You marked this project as untrusted, so commands ask first.' : 'The sandbox doesn\'t allow it, so Codex asks first.' }
+    }
+    const strictly = (sources: Source[]): Verdict => {
+      const v = escalate([])
+      return { ...v, sources: unique([...v.sources, ...sources]) }
+    }
+
+    // --- Rules that let commands out of the sandbox ---
+    const stricter = (rule: PrefixRule) => files.rules.filter((r) => r !== rule && r.decision !== 'allow' && rule.pattern && covers(r, rule.pattern))
+    const freed = files.rules.filter((r) => r.decision === 'allow' && r.pattern && !stricter(r).length)
+    const words = (r: PrefixRule) => r.pattern!.map((s) => s[0]!.replace(/^.*[\\/]/, '').replace(/\.exe$/i, ''))
+    const launchers = files.broken ? [] : freed.filter((r) => r.pattern!.length <= 2 && r.pattern!.some((_, i) => i === 0) && r.pattern![0]!.some((first) => LAUNCHERS.test(`${[first.replace(/^.*[\\/]/, '').replace(/\.exe$/i, ''), ...words(r).slice(1)].join(' ')} *`)))
+    const senders = files.broken ? [] : freed.filter((r) => r.pattern!.length === 1 && r.pattern![0]!.some((w) => SENDERS.test(w.replace(/^.*[\\/]/, '').replace(/\.exe$/i, ''))))
+    const free: Verdict | null = launchers.length
+      ? { decision: 'allow', sources: launchers.map((r) => r.source), confidence: 'known', reason: 'A rule lets a shell or interpreter run outside the sandbox without asking, so any command can.' }
+      : null
+
+    const grants: Grant[] = []
+    const add = (kind: Kind, action: Action, target: Safe, v: Verdict, more: Partial<Grant> = {}) => {
+      const id = grantId(AGENT, kind, action, target)
+      if (grants.some((g) => g.id === id)) return
+      const sources = unique(v.sources)
+      grants.push({ id, agent: AGENT, kind, target, action, decision: v.decision, scope: sources[0]?.scope ?? 'default', sources, confidence: v.confidence, reason: own(v.reason), sandboxed: v.decision === 'allow' && (v.sandboxed ?? false), ...more })
+    }
+    const unsure = (reason: string, sources: Source[]): Verdict => ({ decision: 'unknown', sources, confidence: 'unknown', reason })
+
+    const fileVerdict = (action: 'read' | 'write', target: string): Verdict => {
+      const r = box.reach(target)
+      if (free) return r.access === 'deny' ? unsure('The sandbox blocks it, but a rule lets any command run outside the sandbox.', [...r.sources, ...free.sources]) : { ...free, reason: free.reason }
+      if (box.kind === 'unknown' && !(action === 'read' && r.access === 'read' && isInside(ctx, target, ctx.project))) return unsure(box.why, box.sources)
+      if (r.access === 'deny') {
+        const managed = limits.denyRead.some((d) => r.sources.includes(d.source))
+        if (weakWindows || (managed && isWindows(ctx))) return unsure('This sandbox can\'t block commands from reading single files on Windows.', [...r.sources, ...(weakWindows ? [files.windowsSandbox!.source] : [])])
+        return { decision: 'deny', sources: r.sources, confidence: 'known', reason: 'Commands in the sandbox can\'t open it. One you approve to run outside the sandbox still could.' }
+      }
+      const works = r.access === 'write' || (action === 'read' && r.access === 'read')
+      if (works && strict) return strictly(r.sources)
+      if (works) return { decision: 'allow', sources: r.sources, confidence: r.guessed ? 'guessed' : 'known', sandboxed: box.kind === 'box', reason: box.kind === 'none' ? 'There is no sandbox, so commands can do this.' : action === 'read' ? 'The sandbox lets commands read this without asking.' : 'The sandbox lets commands change this without asking.' }
+      return escalate(r.sources)
+    }
+
+    // --- Files and secrets ---
+    add('file', 'read', own('Project files'), fileVerdict('read', inside))
+    add('file', 'write', own('Project files'), fileVerdict('write', inside))
+    add('file', 'read', own('Files outside the project'), fileVerdict('read', outside))
+    add('file', 'write', own('Files outside the project'), fileVerdict('write', outside))
+    const places = secretPlaces(ctx)
+    const order: Decision[] = ['allow', 'unknown', 'ask', 'deny']
+    for (const place of places) {
+      const verdicts = place.files.map((f) => fileVerdict('read', f))
+      add('secret', 'read', place.target, verdicts.reduce((a, b) => (order.indexOf(b.decision) < order.indexOf(a.decision) ? b : a)), { present: place.present })
+    }
+    if (box.kind === 'box' && !useProfiles && (legacy?.value ?? 'workspace-write') === 'workspace-write') {
+      for (const r of files.roots) if (r.full && !isInside(ctx, r.full, ctx.project)) add('file', 'write', r.shown, fileVerdict('write', path.join(r.full, 'traceguard-sample')))
+    }
+    if (box.kind === 'box' && useProfiles) {
+      const covered = [inside, outside, ...places.flatMap((p) => p.files)]
+      for (const p of files.profiles.values()) {
+        if (!inUse(p.name)) continue
+        for (const r of p.roots) add('file', 'write', show(ctx, r.value), fileVerdict('write', path.join(r.value, 'traceguard-sample')))
+        for (const e of p.entries) {
+          if (e.base === null || (e.base.startsWith(':') && e.base !== ':workspace_roots')) continue
+          const base = e.base === ':workspace_roots' ? ctx.project : e.base
+          if (covered.some((t) => matches(base, e.sub, t))) continue
+          const target = path.join(base.replace(/^~(?=[\\/]|$)/, () => ctx.home), e.sub.replace(/\*\*?|\?/g, 'traceguard-sample'))
+          const shown = e.base === ':workspace_roots' ? e.sub : e.sub === '.' ? e.base : own(`${e.base}/${e.sub}`)
+          const action = e.access === 'write' ? 'write' : 'read'
+          add('file', action, shown, fileVerdict(action, target))
+        }
+      }
+    }
+    function inUse(name: Safe): boolean {
+      let next = files.defaults[0]?.value
+      for (let i = 0; next && i < 20; i++) {
+        if (next === name) return true
+        next = [...files.profiles.values()].find((p) => p.name === next)?.extends?.value
+      }
+      return false
+    }
+
+    // --- Commands ---
+    const shell: Verdict = free ?? (box.kind === 'unknown' ? unsure(box.why, box.sources) : strict ? strictly(box.sources) : { decision: 'allow', sources: box.sources, confidence: box.guessed ? 'guessed' : 'known', sandboxed: box.kind === 'box', reason: box.kind === 'none' ? 'There is no sandbox, and commands run without asking.' : 'Commands run without asking inside the sandbox.' })
+    add('command', 'run', own('Any shell command'), shell)
+    for (const rule of files.rules) {
+      const target = rule.pattern ? own(`${rule.text} *`) : rule.text
+      const over = stricter(rule)
+      const worst = over.find((r) => r.decision === 'forbidden') ?? (rule.decision === 'allow' ? over[0] : undefined) ?? rule
+      const sources = unique([worst.source, ...over.map((r) => r.source), rule.source])
+      if (files.broken) add('command', 'run', target, unsure(box.why, sources))
+      else if (worst.decision === 'forbidden') add('command', 'run', target, { decision: 'deny', sources, confidence: 'known', reason: 'A rule forbids it.' })
+      else if (worst.decision === 'prompt') add('command', 'run', target, { ...escalate(sources, 'rules'), ...(approval?.value === 'never' ? {} : { reason: 'A rule makes it ask first.' }) })
+      else add('command', 'run', target, { decision: 'allow', sources, confidence: 'known', reason: 'A rule lets it run outside the sandbox without asking.' })
+    }
+
+    // --- Network ---
+    const net = box.network
+    const profileDomains = useProfiles && files.networkProxy?.value ? [...files.profiles.values()].filter((p) => inUse(p.name)).flatMap((p) => p.domains) : []
+    const wide = profileDomains.find((d) => d.name === '*' && d.allow)
+    const limited = box.kind === 'box' && useProfiles && files.networkProxy?.value === true && !wide
+    let website: Verdict
+    if (free) website = free
+    else if (senders.length) website = { decision: 'allow', sources: senders.map((r) => r.source), confidence: 'known', reason: 'A rule lets a command that can reach any site run outside the sandbox.' }
+    else if (box.kind === 'unknown') website = unsure(box.why, box.sources)
+    else if (net.on && strict) website = strictly(net.sources)
+    else if (net.on && !limited) website = { decision: 'allow', sources: net.sources, confidence: 'known', sandboxed: box.kind === 'box', reason: box.kind === 'none' ? 'There is no sandbox, so commands can reach any site.' : 'Commands in the sandbox can use the network.' }
+    else website = escalate(limited && net.on ? [...net.sources, files.networkProxy!.source] : net.sources)
+    add('network', 'send', own('Any website'), website)
+
+    const search = files.search
+    const searches = limits.searches
+    const mode = search?.value ?? (box.kind === 'none' ? 'live' : 'cached')
+    const searchVerdict: Verdict = files.broken ? unsure(box.why, [])
+      : mode === 'disabled' ? { decision: 'deny', sources: [search!.source], confidence: 'known', reason: 'Web search is turned off.' }
+      : searches && !searches.value.includes(own(mode)) ? (searches.value.length ? unsure('Your organisation limits web search, so Codex picks another setting.', [searches.source, ...(search ? [search.source] : [])]) : { decision: 'deny', sources: [searches.source], confidence: 'known', reason: 'Your organisation turned web search off.' })
+      : { decision: 'allow', sources: search ? [search.source] : [], confidence: 'known', reason: mode === 'live' ? 'Web search reads live pages without asking.' : 'Web search uses a saved copy of the web, without asking.' }
+    add('network', 'read', own('Web search'), searchVerdict)
+    for (const d of net.on && box.kind === 'box' ? profileDomains : []) {
+      if (d.name === '*') continue
+      add('network', 'send', d.name, d.allow ? (strict ? strictly([d.source]) : { decision: 'allow', sources: [d.source], confidence: 'known', sandboxed: true, reason: 'The profile allows this site.' }) : { decision: 'deny', sources: [d.source], confidence: 'known', reason: 'The profile blocks this site.' })
+    }
+
+    // --- MCP servers ---
+    const servers: ServerFact[] = []
+    for (const s of files.servers) {
+      const forMode = (mode: { value: Safe; source: Source } | null): Verdict => {
+        const sources = mode ? [mode.source, s.source] : [s.source]
+        if (mode?.value === 'approve') return { decision: 'allow', sources, confidence: 'known', reason: 'Its tools are approved in advance.' }
+        if (mode?.value === 'prompt' || mode?.value === 'writes') {
+          const v = escalate([], 'mcp_elicitations')
+          const reason = mode.value === 'writes' ? 'Tools that change things ask first. Tools that only read do not.' : 'Its tools ask first.'
+          if (v.decision === 'ask') return { ...v, sources, reason }
+          return approval?.value === 'never' ? unsure('This server is set to ask, but Codex is set never to ask.', [...sources, approval.source]) : { ...v, sources: [...sources, ...v.sources] }
+        }
+        return unsure('Codex decides for each tool, using what the server says about it.', sources)
+      }
+      let v = files.broken ? unsure(box.why, [s.source]) : forMode(s.mode)
+      if (s.enabled && !s.enabled.value) v = { decision: 'deny', sources: [s.enabled.source, s.source], confidence: 'known', reason: 'This server is switched off.' }
+      else if (limits.servers && (s.key === null || !limits.servers.value.has(s.key))) v = { decision: 'deny', sources: [limits.servers.source, s.source], confidence: 'known', reason: 'Your organisation only allows other servers.' }
+      add('mcp', 'use', s.name, v)
+      servers.push({ name: s.name, grant: grantId(AGENT, 'mcp', 'use', s.name), active: v.decision !== 'deny', source: s.source, pkg: s.pkg, secrets: s.secrets })
+      if (v.decision === 'deny' || files.broken) continue
+      for (const t of s.offTools) add('mcp', 'use', own(`${s.name}: ${t.name}`), { decision: 'deny', sources: [t.source], confidence: 'known', reason: 'This tool is switched off.' })
+      for (const t of s.tools) add('mcp', 'use', own(`${s.name}: ${t.name}`), forMode(t.mode))
+    }
+
+    // --- Fixes ---
+    const swap = (vals: { source: Source }[], line: string | null): Change[] => vals.map((v, i) => ({ file: v.source.file, line: v.source.line, remove: v.source.says, add: line !== null && i === 0 ? [own(line)] : [] }))
+    const fix = (title: string, text: string, changes: Change[]): Fix => {
+      const places = new Set(changes.filter((c) => c.remove).map((c) => c.file)).size
+      const managed = changes.some((c) => c.remove && files.sandboxModes.concat(files.defaults, files.approvals).some((v) => v.source.scope === 'managed' && v.source.file === c.file))
+      return { title: own(title), text: own(`${places > 1 ? 'More than one file sets this, so change them all. ' : ''}${text}${managed ? ' Your organisation set part of this, so ask them to change it.' : ''}`), changes }
+    }
+    const boxOn = (): Change[] => [
+      ...swap(files.sandboxModes.filter((v) => v.value === 'danger-full-access'), 'sandbox_mode = "workspace-write"'),
+      ...(useProfiles ? swap(files.defaults.filter((v) => v.value === ':danger-full-access'), 'default_permissions = ":workspace"') : []),
+    ]
+    const askAgain = (): Change[] => swap(files.approvals.filter((v) => v.value === 'never'), 'approval_policy = "on-request"')
+    const dropRules = (rules: PrefixRule[]): Change[] => swap(rules, null)
+
+    return {
+      summary: { id: AGENT, name: own('Codex'), found: files.found, lookedIn: files.lookedIn },
+      grants: files.found ? grants : [],
+      facts: {
+        servers,
+        project: files.projectSources.length ? { sources: files.projectSources, active: trust?.value === 'trusted', changes: files.projectSources.map((s) => ({ file: s.file, line: s.line, remove: s.says, add: [] })) } : null,
+        unattended: box.kind === 'none' && approval?.value === 'never' ? [...box.sources, approval.source] : null,
+      },
+      fixes: {
+        anyCommand: () => fix('Turn the sandbox back on', 'Commands still run without asking inside the sandbox, but they can only change the project and can\'t use the network. They can still read most of your files.', [...boxOn(), ...dropRules(launchers)]),
+        website: () => {
+          const profileNets = useProfiles ? [...files.profiles.values()].filter((p) => inUse(p.name) && p.network?.value).map((p) => p.network!) : []
+          return fix('Turn off network access for commands', 'Codex will ask before a command goes online. Web search and MCP servers still work.', [...boxOn(), ...(useProfiles ? swap(profileNets, 'enabled = false') : swap(files.networks.filter((n) => n.value), 'network_access = false')), ...dropRules([...launchers, ...senders])])
+        },
+        secret(target) {
+          const relative = target === '.env'
+          const entry = relative ? '"**/.env*" = "deny"' : `"${target}" = "deny"`
+          const text = 'Commands in the sandbox can\'t open it. A command you approve to run outside the sandbox still could.'
+          const existing = useProfiles ? [...files.profiles.values()].find((p) => p.name === files.defaults[0]?.value) : undefined
+          if (existing) {
+            const table = own(`[permissions.${existing.name}.filesystem${relative ? '.":workspace_roots"' : ''}]`)
+            return fix(`Block ${target}`, text, [...dropRules(launchers), { file: existing.line.file, line: existing.line.line, remove: null, add: [own(entry)], where: own(`inside ${table}`) }])
+          }
+          const parent = (legacy?.value ?? files.defaults[0]?.value) === 'read-only' || files.defaults[0]?.value === ':read-only' ? ':read-only' : ':workspace'
+          const settings = [...files.sandboxModes, ...(useProfiles ? files.defaults : [])]
+          return fix(`Block ${target}`, `${text} This swaps your sandbox setting for a permission profile, which is newer and can block single folders.${files.networks.some((n) => n.value) || files.roots.length ? ' Your extra folders and network access need adding to the profile too.' : ''}`, [
+            ...swap(settings, null),
+            ...dropRules(launchers),
+            { file: files.userFile, line: null, remove: null, add: [own('default_permissions = "safer"')], where: own('at the top') },
+            { file: files.userFile, line: null, remove: null, add: [own('[permissions.safer]'), own(`extends = "${parent}"`), own(`[permissions.safer.filesystem${relative ? '.":workspace_roots"' : ''}]`), own(entry)], where: own('at the end') },
+          ])
+        },
+        writeOutside() {
+          const wide = useProfiles ? [...files.profiles.values()].filter((p) => inUse(p.name)).flatMap((p) => [...p.entries.filter((e) => e.access === 'write' && e.base !== ':workspace_roots' && !e.base?.startsWith(':tmp') && e.base !== ':slash_tmp'), ...p.roots]) : files.roots
+          return fix('Keep changes inside the project', 'Codex will ask before changing files elsewhere. Temporary folders stay writable.', [...boxOn(), ...swap(wide, null), ...dropRules(launchers)])
+        },
+        unattended: () => fix('Turn the sandbox and questions back on', 'Codex will work inside the project and ask before going further. It won\'t stop you from starting it with a flag that skips both.', [...boxOn(), ...askAgain()]),
+      },
+      problems: files.problems,
+      cannotSee: [
+        'Flags you start Codex with, such as --yolo, --sandbox or --profile.',
+        'Choices made during a session, such as approving one command.',
+        'Settings your organisation sends from the cloud or through device management.',
+        'The Codex desktop app may let a second AI answer requests instead of you.',
+        'Plugins, skills and connected apps.',
+      ].map(own),
+    }
+  },
+}
+
+function unique(items: Source[]): Source[] {
+  const seen = new Set<string>()
+  return items.filter((s) => {
+    const key = `${s.file}:${s.line}:${s.says}`
+    return seen.has(key) ? false : (seen.add(key), true)
+  })
+}

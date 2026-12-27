@@ -17,6 +17,19 @@ export type RuleSet = Record<List, RuleEntry[]>
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const glob = (pattern: string) => new RegExp(`^${pattern.split('*').map(escape).join('.*')}$`)
 
+/** A path pattern as a regular expression: * stays in one folder, ** crosses them. */
+export function pathGlob(text: string): string {
+  let body = ''
+  for (let i = 0; i < text.length; ) {
+    if (text.startsWith('**/', i)) (body += '(?:.*/)?'), (i += 3)
+    else if (text.startsWith('**', i)) (body += '.*'), (i += 2)
+    else if (text[i] === '*') (body += '[^/]*'), i++
+    else if (text[i] === '?') (body += '[^/]'), i++
+    else body += escape(text[i++]!)
+  }
+  return body
+}
+
 /** Claude Code compares paths in POSIX form, so C:\x becomes /c/x. */
 function posix(ctx: ScanContext, p: string): string {
   return normal(ctx, p).replace(/^([a-z]):(?=\/|$)/i, '/$1')
@@ -39,15 +52,7 @@ function pathMatcher(ctx: ScanContext, spec: string, anchor: string, list: List)
   }
   text = text.replace(/\/$/, '')
   if (text === '' || text === '.') return (target) => posix(ctx, target).startsWith(`${base}/`)
-  let body = ''
-  for (let i = 0; i < text.length; ) {
-    if (text.startsWith('**/', i)) (body += '(?:.*/)?'), (i += 3)
-    else if (text.startsWith('**', i)) (body += '.*'), (i += 2)
-    else if (text[i] === '*') (body += '[^/]*'), i++
-    else if (text[i] === '?') (body += '[^/]'), i++
-    else body += escape(text[i++]!)
-  }
-  const regex = new RegExp(`^${escape(base)}/${anyDepth ? '(?:.*/)?' : ''}${body}(?:/.*)?$`)
+  const regex = new RegExp(`^${escape(base)}/${anyDepth ? '(?:.*/)?' : ''}${pathGlob(text)}(?:/.*)?$`)
   return (target) => regex.test(posix(ctx, target))
 }
 
@@ -103,7 +108,7 @@ export const isIgnoredPathRule = (entry: RuleEntry) =>
 /** "git push:*" and "git push *" mean the same. */
 export const commandText = (spec: string) => spec.replace(/:\*$/, ' *')
 
-const LAUNCHERS = /^(bash|sh|zsh|dash|fish|cmd|powershell|pwsh|python3?|node|perl|ruby|eval|env|sudo|xargs)( -{1,2}\w+| \/c)? ?\*$/i
+export const LAUNCHERS = /^(bash|sh|zsh|dash|fish|cmd|powershell|pwsh|python3?|node|perl|ruby|eval|env|sudo|xargs)( -{1,2}\w+| \/c)? ?\*$/i
 
 /** Allow rules that let any command run, including through a shell or an interpreter. */
 export function anyCommandRules(set: RuleSet, tool: string): RuleEntry[] {

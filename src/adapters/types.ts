@@ -1,6 +1,7 @@
 import type { ScanContext } from '../context.ts'
 import type { AgentId, AgentSummary, Change, Fix, Grant, Problem, Source } from '../model.ts'
 import type { Safe, SecretType } from '../safe.ts'
+import type { PackageUse } from './servers.ts'
 
 /** An MCP server found in a config file. */
 export interface ServerFact {
@@ -10,7 +11,7 @@ export interface ServerFact {
   active: boolean
   source: Source
   /** The package it downloads, and whether its version is fixed. */
-  pkg: { name: Safe; pinned: boolean; source: Source; change: Change } | null
+  pkg: PackageUse | null
   secrets: { type: SecretType; where: Safe; source: Source; change: Change }[]
 }
 

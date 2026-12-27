@@ -3,8 +3,9 @@ import * as path from 'node:path'
 import { isInside, normal, repoFolders, show, showFull, isWindows, type ScanContext } from '../context.ts'
 import type { Change, Problem, Scope, Source } from '../model.ts'
 import { parseJson, type Raw } from '../parse.ts'
-import { HIDDEN, looksSecret, own, safeCommand, safeRule, safeText, safeUrl, secretType, type Safe, type SecretType } from '../safe.ts'
+import { HIDDEN, looksSecret, own, safeRule, safeText, safeUrl, secretType, type Safe, type SecretType } from '../safe.ts'
 import type { RuleSet } from './claude-rules.ts'
+import { readCommand, variableName, type PackageUse } from './servers.ts'
 
 export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk' | 'bypassPermissions'
 const MODES: readonly string[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']
@@ -48,7 +49,7 @@ export interface ServerDef {
   name: Safe
   source: Source
   from: 'local' | 'project' | 'user' | 'managed'
-  pkg: { name: Safe; pinned: boolean; source: Source; change: Change } | null
+  pkg: PackageUse | null
   secrets: { type: SecretType; where: Safe; source: Source; change: Change }[]
 }
 
@@ -253,14 +254,13 @@ function readServer(rawName: string, def: Raw, file: Safe, scope: Scope, from: S
     const source = src(line, remove)
     secrets.push({ type, where: own(where), source, change: { file, line, remove: own(remove), add: [own(add)] } })
   }
-  const variable = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'TOKEN'
 
   for (const group of ['env', 'headers'] as const) {
     for (const [field, value] of def.get(group)?.fields ?? []) {
       const type = secretType(field, value.scalar ?? '')
       if (!type) continue
       const shown = safeText(field)
-      const ref = shown === HIDDEN ? 'TOKEN' : group === 'env' ? shown : variable(`${rawName === name ? name : 'mcp'} token`)
+      const ref = shown === HIDDEN ? 'TOKEN' : group === 'env' ? shown : variableName(`${rawName === name ? name : 'mcp'} token`)
       const bearer = group === 'headers' && /^bearer\s/i.test(value.string ?? '') ? 'Bearer ' : ''
       found(type, value.line, `the ${shown} ${group === 'env' ? 'variable' : 'header'}`, `"${shown}": "(hidden)"`, `"${shown}": "${bearer}\${${ref}}"`)
     }
@@ -268,24 +268,9 @@ function readServer(rawName: string, def: Raw, file: Safe, scope: Scope, from: S
   const rawUrl = def.get('url')
   if (rawUrl?.string !== undefined) {
     const url = safeUrl(rawUrl.string)
-    if (url.secret) found(url.secret, rawUrl.line, 'the server address', `"url": "${url.host}/(hidden)"`, `"url": "\${${variable(`${name === HIDDEN ? 'mcp' : name} url`)}}"`)
+    if (url.secret) found(url.secret, rawUrl.line, 'the server address', `"url": "${url.host}/(hidden)"`, `"url": "\${${variableName(`${name === HIDDEN ? 'mcp' : name} url`)}}"`)
   }
-  let pkg: ServerDef['pkg'] = null
-  const rawCommand = def.get('command')
-  if (rawCommand?.string !== undefined) {
-    const args = def.get('args')
-    const items = args?.items ?? []
-    const command = safeCommand(rawCommand.string, items.map((a) => a.scalar ?? ''))
-    if (command.secret) found(command.secret, args?.line ?? rawCommand.line, 'the command line', '"args": [(hidden)]', '"args": ["${TOKEN}"]')
-    if (command.pkg && command.pinned !== null) {
-      const at = items.find((a) => a.string?.includes(command.pkg!))?.line ?? rawCommand.line
-      const fixed = own(command.pkg.replace(/(.)(==|@|:)[^@/:]*$/, '$1'))
-      const joiner = /^(uvx|pipx|uv)$/.test(command.program) ? '==' : /^(docker|podman)$/.test(command.program) ? ':' : '@'
-      pkg = {
-        name: fixed, pinned: command.pinned, source: src(at, `"${command.pkg}"`),
-        change: { file, line: at, remove: own(`"${command.pkg}"`), add: [own(`"${fixed}${joiner}1.2.3"`)] },
-      }
-    }
-  }
-  return { key: name === HIDDEN ? null : toolName(rawName), name, source: src(def.line, `"${name}"`), from, pkg, secrets }
+  const start = readCommand(def, file, scope)
+  if (start?.command.secret) found(start.command.secret, start.line, 'the command line', '"args": [(hidden)]', '"args": ["${TOKEN}"]')
+  return { key: name === HIDDEN ? null : toolName(rawName), name, source: src(def.line, `"${name}"`), from, pkg: start?.pkg ?? null, secrets }
 }
