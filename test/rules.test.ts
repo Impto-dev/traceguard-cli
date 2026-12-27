@@ -153,6 +153,7 @@ test('a guess is called a guess, and a setting is not', () => {
     // What the guessed sandbox refuses is a guess as well.
     for (const target of ['Any website', 'Files outside the project', '~/.aws', 'Any shell command']) for (const g of r.grants.filter((x) => x.target === target)) assert.equal(g.confidence, 'guessed', `${g.action} ${target}`)
   }
+  assert.match(text(loose).split('\n\n')[1]!, /Codex can read your AWS keys[\s\S]*Part of this is a best guess\./)
   assert.doesNotMatch(text(codex('sandbox_mode = "read-only"\n', AWS)), /best guess/)
   // Claude Code reads its own folder whatever the settings say. That one is certain.
   const env = claude({ permissions: ask }, { [`${PROJECT}/.env`]: 'x' })

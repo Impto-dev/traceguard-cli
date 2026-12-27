@@ -76,7 +76,10 @@ export function findRisks(scan: AgentScan): Finding[] {
     add(8, '', `${name} can change files outside this project`, whole ? `${whole.reason} That includes your other projects.` : `It can change ${list(outside.map((g) => g.target))} without asking.`,
       outside.flatMap((g) => g.sources), fixes.writeOutside(), outside)
   }
-  return out
+  // Fixes for the same lines, or that add the same block, can't both be made from one report.
+  const spots = (f: Finding) => f.fix.changes.filter((c) => c.where !== 'at the end of "deny"').map((c) => `${c.file}:${c.line}:${c.remove ?? c.where}`)
+  const clash = (a: Finding, b: Finding) => a !== b && spots(a).some((s) => spots(b).includes(s))
+  return out.map((f) => (out.some((o) => clash(f, o)) ? { ...f, fix: { ...f.fix, text: own(`${f.fix.text} Scan again before you use another fix, because some change the same lines.`) } } : f))
 }
 
 /** Folders outside the project are shown from the home folder or as full paths. */

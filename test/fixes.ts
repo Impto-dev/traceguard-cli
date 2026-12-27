@@ -87,6 +87,17 @@ export function checkFixes(wanted: (name: string) => boolean, on: NodeJS.Platfor
           if (now && /will ask (first|before)/.test(finding.fix.text) && now.decision !== 'ask') say(`says it will ask, but ${now.target} is "${now.decision}"`)
           if (now && /refuse/.test(finding.fix.text) && now.decision !== 'deny') say(`says it will refuse, but ${now.target} is "${now.decision}"`)
         }
+        // Two fixes from one report either work together or say to scan again in between.
+        const { findings } = before[0]!
+        findings.forEach((a, i) => findings.slice(i + 1).forEach((b) => {
+          if (a.agent !== b.agent || (/Scan again before/.test(a.fix.text) && /Scan again before/.test(b.fix.text))) return
+          restore()
+          try {
+            applyFix(m, { ...a.fix, changes: [...a.fix.changes, ...b.fix.changes] }, secrets)
+          } catch (error) {
+            wrong.push(`${a.id} with ${b.id}: ${(error as Error).message.split('\n')[0]}`)
+          }
+        }))
         assert.deepEqual(wrong, [])
       })
     }

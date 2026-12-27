@@ -43,6 +43,7 @@ export function textReport(report: Report, { colour, width }: TextOptions): stri
     const { before, phrases, after, why } = report.headline
     say(before + joinWords(phrases.map((p) => p.text)) + after, 0, bold)
     say(why)
+    if (phrases.some((p) => report.findings.find((f) => f.id === p.finding)?.guessed)) say('Part of this is a best guess.')
   } else say('Nothing risky in the settings TraceGuard could read.', 0, bold)
 
   for (const [level, name] of [['high', 'High risk'], ['medium', 'Medium risk']] as const) {
