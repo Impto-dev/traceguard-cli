@@ -43,6 +43,13 @@ test('it listens on 127.0.0.1 and nowhere else', async () => {
   assert.deepEqual(open.filter(Boolean), [])
 })
 
+test('many servers at once all get a port that browsers accept', async () => {
+  const all = await Promise.all(Array.from({ length: 40 }, () => startServer({ report: scan(context), rescan: () => scan(context) })))
+  assert.ok(all.every((s) => s.port >= 49152))
+  assert.equal(new Set(all.map((s) => s.port)).size, 40)
+  await Promise.all(all.map((s) => s.close()))
+})
+
 test('the port and token differ each time', async () => {
   const other = await startServer({ report: scan(context), rescan: () => scan(context) })
   assert.notEqual(other.port, server.port)

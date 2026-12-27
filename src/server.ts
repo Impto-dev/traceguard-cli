@@ -1,5 +1,5 @@
 // Serves the dashboard to this computer only.
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -77,10 +77,21 @@ export async function startServer({ report, rescan }: { report: Report; rescan: 
     json(404, { error: 'Not found.' })
   }
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen({ host: '127.0.0.1', port: 0, exclusive: true }, resolve)
-  })
+  const listen = (port: number) =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen({ host: '127.0.0.1', port, exclusive: true }, () => (server.off('error', reject), resolve()))
+    })
+  for (let tries = 1; ; tries++) {
+    try {
+      await listen(pickPort())
+      break
+    } catch (error) {
+      // Taken or reserved by the system. Another random one will do.
+      server.removeAllListeners('error')
+      if (tries === 50) throw error
+    }
+  }
   const { port, address } = server.address() as AddressInfo
   host = `127.0.0.1:${port}`
   return {
@@ -92,6 +103,12 @@ export async function startServer({ report, rescan }: { report: Report; rescan: 
       }),
   }
 }
+
+/**
+ * A random high port. The system's own choice can be one that browsers refuse to open,
+ * such as 6000 or 6667. Those are all far below this range.
+ */
+export const pickPort = () => randomInt(49152, 65536)
 
 function sameToken(given: string | string[] | undefined, token: string): boolean {
   if (typeof given !== 'string') return false
