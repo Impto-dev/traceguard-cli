@@ -8,7 +8,7 @@ import { main, type World } from '../src/main.ts'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (file: string) => readFileSync(join(root, file), 'utf8')
 const SKILL = 'skills/audit-agent-access/SKILL.md'
-const pages = ['README.md', 'CONTRIBUTING.md', SKILL, ...readdirSync(join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)]
+const pages = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', '.github/PULL_REQUEST_TEMPLATE.md', SKILL, ...readdirSync(join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)]
 
 const slug = (heading: string) => heading.toLowerCase().replace(/[^\w\- ]/g, '').trim().replaceAll(' ', '-')
 

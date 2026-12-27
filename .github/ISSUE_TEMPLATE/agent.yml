@@ -1,0 +1,24 @@
+name: Support another agent
+description: Ask for, or offer to build, support for another AI coding agent
+labels: [enhancement]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Which agent?
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Links to its official docs
+      description: Its settings files, the order they are read in, and its permission rules.
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to build it?
+      options: ["Yes", "Yes, with some help", "No"]
+    validations:
+      required: true

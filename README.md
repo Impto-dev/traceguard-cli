@@ -81,7 +81,7 @@ The tests pass on Windows, macOS and Linux. So far, only Windows has been tried 
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run the tests and add another agent.
+Pull requests are welcome, from small wording fixes to support for another agent. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start. Please report security problems [privately](SECURITY.md).
 
 ## Licence
 

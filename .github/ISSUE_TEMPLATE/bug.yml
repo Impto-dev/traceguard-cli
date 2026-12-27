@@ -1,0 +1,39 @@
+name: Something is wrong
+description: A wrong answer, an error or a broken screen
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**This is public.** Use a made-up example, never your real settings, report or folder names. If a secret was shown, report it privately as a security problem instead."
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent is it about?
+      options: [Claude Code, Codex, Both, Neither]
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Made-up settings that show it
+      description: The smallest example that gives the same result.
+  - type: input
+    id: system
+    attributes:
+      label: System and versions
+      placeholder: Windows 11, Node 24, TraceGuard 0.1.0
+    validations:
+      required: true
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Check
+      options:
+        - label: Nothing here comes from my real settings
+          required: true
