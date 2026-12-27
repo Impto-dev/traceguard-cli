@@ -26,7 +26,10 @@ export function guardedFs(root: string): ReadOnlyFs {
 
 /** Makes a temporary folder holding the given files. */
 export function makeTree(files: Record<string, string>): string {
-  const root = nodeFs.realpathSync(nodeFs.mkdtempSync(join(tmpdir(), 'traceguard-test-')))
+  // The usual temporary folder on macOS has a long random name, which TraceGuard hides
+  // because it could be a secret. Real settings folders don't look like that.
+  const base = process.platform === 'darwin' ? '/tmp' : tmpdir()
+  const root = nodeFs.realpathSync(nodeFs.mkdtempSync(join(base, 'traceguard-test-')))
   for (const [name, content] of Object.entries(files)) {
     const path = join(root, name)
     nodeFs.mkdirSync(dirname(path), { recursive: true })
