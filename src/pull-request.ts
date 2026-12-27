@@ -8,6 +8,10 @@ export const ASSUMES = 'This is for someone who trusts this repository and other
 /** GitHub refuses a page over 1 MB and shows only ten notes. */
 const MAX_PAGE = 900_000
 const MAX_NOTES = 10
+/** GitHub cuts off long lines in a note. */
+const NOTE_WIDTH = 90
+/** The risk rule for settings that come with a project. */
+const PROJECT_FILES = 5
 
 export interface Where {
   /** How the top of the repository is written in a report. */
@@ -64,6 +68,12 @@ function groupsOf({ access, after }: Changes, direction: Direction): AccessChang
   return byCause(list, (c) => (marked(c) ? [c.gone, c.added] : [c.reason, fromRepo(c.sources)]))
 }
 
+/** That project files change what an agent can do is only news when the lines behind it aren't shown already. */
+function risksOf(changes: Changes) {
+  const shown = new Set(changes.access.filter((c) => c.direction === 'more').flatMap((c) => c.added).map((s) => `${s.file}:${s.line}`))
+  return otherRisks(changes).filter((f) => f.rule !== PROJECT_FILES || !f.sources.every((s) => shown.has(`${s.file}:${s.line}`)))
+}
+
 /** The page for the check. */
 export function pullRequestPage(changes: Changes, where: Where, unchecked: readonly string[] = []): string {
   const { before, after, goneRisks } = changes
@@ -89,7 +99,7 @@ export function pullRequestPage(changes: Changes, where: Where, unchecked: reado
     }
   }
   section(null, 'more')
-  const risks = otherRisks(changes)
+  const risks = risksOf(changes)
   if (risks.length > 0) {
     parts.push('### New risks')
     for (const f of risks) parts.push(...fromRepo(f.sources).map((s) => line(s, '')), `${plain(f.title)}. ${plain(f.reason)}`)
@@ -115,11 +125,22 @@ export function pullRequestPage(changes: Changes, where: Where, unchecked: reado
 }
 
 // --- Notes on the changed lines ---
+function wrap(text: string): string {
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.split(' ')) {
+    if (line !== '' && line.length + word.length >= NOTE_WIDTH) {
+      lines.push(line)
+      line = word
+    } else line = line === '' ? word : `${line} ${word}`
+  }
+  return [...lines, line].join('\n')
+}
 const data = (text: string) => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
 const property = (text: string) => data(text).replaceAll(':', '%3A').replaceAll(',', '%2C')
 export function note(kind: 'error' | 'warning' | 'notice', message: string, file: string | null = null, line: number | null = null): string {
   const at = file === null ? '' : `file=${property(file)},${line === null ? '' : `line=${line},`}`
-  return `::${kind} ${at}title=TraceGuard::${data(message)}`
+  return `::${kind} ${at}title=TraceGuard::${data(wrap(message))}`
 }
 
 /** One GitHub command for each cause: extra access and new risks first, then what isn't clear. */
@@ -143,7 +164,7 @@ export function pullRequestNotes(changes: Changes, where: Where): string[] {
     }
   }
   access('more')
-  for (const f of otherRisks(changes)) add('warning', `${f.title}. ${f.reason}`, fromRepo(f.sources)[0])
+  for (const f of risksOf(changes)) add('warning', `${f.title}. ${f.reason}`, fromRepo(f.sources)[0])
   access('unclear')
   if (out.length <= MAX_NOTES) return out
   return [...out.slice(0, MAX_NOTES - 1), note('notice', `There are ${out.length - MAX_NOTES + 1} more. Open the check's summary to see them all.`)]

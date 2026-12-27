@@ -49,7 +49,9 @@ function run(m: Made, more: Files = {}) {
   const lines: string[] = []
   const code = check(envOf(m, more), (l) => lines.push(l))
   assert.deepEqual(readdirSync(m.temp), ['.keep'], 'the temporary copies are removed')
-  return { code, lines, page: existsSync(m.summary) ? readFileSync(m.summary, 'utf8') : '' }
+  // GitHub doesn't wrap notes, so they are wrapped here.
+  for (const l of lines) for (const part of l.replace(/^::.*?::/, '').split('%0A')) assert.ok(part.length <= 90 || !part.includes(' '), part)
+  return { code, lines: lines.map((l) => l.replaceAll('%0A', ' ')), page: existsSync(m.summary) ? readFileSync(m.summary, 'utf8') : '' }
 }
 const compareSides = (before: Files, after: Files, more: Files = {}) => run(checkout(before, after), more)
 
@@ -82,6 +84,14 @@ test('the other two agents, a first settings file, and a hook', () => {
   const hook = compareSides({}, { '.claude/settings.json': json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: './x.sh' }] }] } }) })
   assert.match(hook.page, /^## 1 new risk in this pull request[\s\S]*"Stop" hook/)
   assert.equal(hook.lines.length, 1)
+})
+
+test('project files changing things is only said when nothing else shows it', () => {
+  const only = compareSides({}, claude({ allow: ['Bash(*)'] }))
+  assert.equal(only.lines.length, 1)
+  assert.doesNotMatch(only.page, /New risks|came with the project/)
+  const both = compareSides({}, { '.claude/settings.json': json({ permissions: { allow: ['Bash(*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: './x.sh' }] }] } }) })
+  assert.match(both.page, /### New risks[\s\S]*"Stop" hook/)
 })
 
 test('nothing changed, less access, and when the check fails', () => {

@@ -35,7 +35,7 @@ Put options under `with:`, below the `uses:` line.
 
 ## Read the result
 
-- **The check's summary** lists each changed line and what it opens, with the riskiest first.
+- **The check's summary** lists each changed line and what it opens, with the riskiest first. Sign in to GitHub to see it.
 - **Notes** appear on the changed lines in the Files changed tab. GitHub shows up to ten.
 
 It assumes someone who trusts the repository and otherwise gets asked first. Your own settings can allow more or less than that.
