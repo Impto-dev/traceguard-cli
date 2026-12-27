@@ -1,5 +1,5 @@
 import type { Report, Source } from '../model.ts'
-import { el } from './dom.ts'
+import { el, type Child } from './dom.ts'
 import { accessTable, filterTable, WORDS, type Cell, type Row } from './view.ts'
 
 // Kept while switching tabs and scanning again.
@@ -10,7 +10,7 @@ let selected: { row: string; agent: string } | null = null
 const label = (row: Row) => (row.code === null ? [row.label] : [row.label.slice(0, row.label.length - row.code.length), el('code', {}, row.code)])
 
 /** Draws the whole tab. Only the table body changes while searching, so focus stays put. */
-export function drawAccess(report: Report, sources: (s: Source[]) => HTMLElement, say: (text: string) => void): HTMLElement[] {
+export function drawAccess(report: Report, sources: (s: Source[], guessed: boolean) => Child[], say: (text: string) => void): HTMLElement[] {
   const agents = report.agents.filter((a) => a.found)
   const groups = accessTable(report)
   const body = el('div', { id: 'access' })
@@ -38,7 +38,7 @@ export function drawAccess(report: Report, sources: (s: Source[]) => HTMLElement
       el('p', {}, cell.reason),
       cell.grant?.sandboxed && el('p', {}, "This only works inside the agent's sandbox."),
       cell.grant?.kind === 'secret' && cell.grant.present === false && el('p', {}, 'TraceGuard found no secret there now.'),
-      cell.grant && (cell.grant.sources.length > 0 || cell.state !== 'unknown') && sources(cell.grant.sources)))
+      ...(cell.grant && (cell.grant.sources.length > 0 || cell.state !== 'unknown') ? sources(cell.grant.sources, cell.grant.confidence === 'guessed') : [])))
 
   function table() {
     const shown = filterTable(groups, search, withoutAsking)

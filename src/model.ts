@@ -76,6 +76,8 @@ export interface Finding {
   reason: Safe
   sources: Source[]
   fix: Fix
+  /** True when part of it was worked out from defaults, not read from a setting. */
+  guessed: boolean
   /** Grants that this finding turns red. */
   grants: string[]
 }

@@ -161,6 +161,8 @@ export const codex: Adapter = {
       if (reviewer?.value === 'auto_review') return { decision: 'unknown', sources: [...sources, reviewer.source], confidence: 'unknown', reason: 'A second AI reviews these requests instead of you.' }
       return { decision: 'ask', sources: [...sources, ...policy], confidence: 'known', reason: strict ? 'You marked this project as untrusted, so commands ask first.' : 'The sandbox doesn\'t allow it, so Codex asks first.' }
     }
+    /** An answer that rests on a sandbox nobody set is a guess too. */
+    const guess = (v: Verdict, guessed = false): Verdict => (guessed && v.confidence === 'known' ? { ...v, confidence: 'guessed' } : v)
     const strictly = (sources: Source[]): Verdict => {
       const v = escalate([])
       return { ...v, sources: unique([...v.sources, ...sources]) }
@@ -198,7 +200,7 @@ export const codex: Adapter = {
       const works = r.access === 'write' || (action === 'read' && r.access === 'read')
       if (works && strict) return strictly(r.sources)
       if (works) return { decision: 'allow', sources: r.sources, confidence: r.guessed ? 'guessed' : 'known', sandboxed: box.kind === 'box', reason: box.kind === 'none' ? 'There is no sandbox, so commands can do this.' : action === 'read' ? 'The sandbox lets commands read this without asking.' : 'The sandbox lets commands change this without asking.' }
-      return escalate(r.sources)
+      return guess(escalate(r.sources), box.guessed)
     }
 
     // --- Files and secrets ---
@@ -265,7 +267,7 @@ export const codex: Adapter = {
     else if (box.kind === 'unknown') website = unsure(box.why, box.sources)
     else if (net.on && strict) website = strictly(net.sources)
     else if (net.on && !limited) website = { decision: 'allow', sources: net.sources, confidence: 'known', sandboxed: box.kind === 'box', reason: box.kind === 'none' ? 'There is no sandbox, so commands can reach any site.' : 'Commands in the sandbox can use the network.' }
-    else website = escalate(limited && net.on ? [...net.sources, files.networkProxy!.source] : net.sources)
+    else website = guess(escalate(limited && net.on ? [...net.sources, files.networkProxy!.source] : net.sources), box.guessed)
     add('network', 'send', own('Any website'), website)
 
     const search = files.search

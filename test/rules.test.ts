@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { Finding } from '../src/model.ts'
 import { makeHeadline } from '../src/headline.ts'
 import { scan } from '../src/scan.ts'
+import { textReport } from '../src/terminal.ts'
 import { HOME, machine, PROJECT, samples, type Sample } from './samples.ts'
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
@@ -138,4 +139,23 @@ test('the headline always includes a high risk when there is one', () => {
     'Codex never asks and has no sandbox.',
     'Codex has a secret written in its settings.',
   ])
+})
+
+test('a guess is called a guess, and a setting is not', () => {
+  const text = (r: ReturnType<typeof scan>) => textReport(r, { colour: false, width: 100 })
+  const part = (r: ReturnType<typeof scan>, title: string) => text(r).split('\n\n').find((p) => p.startsWith(`  ${title}`))!.replace(/\s+/g, ' ')
+  // Nothing sets a sandbox, so all of this comes from how Codex usually starts.
+  const loose = codex('approval_policy = "on-request"\n', AWS, { trusted: false })
+  const usual = codex('model = "x"\n', AWS)
+  for (const r of [loose, usual]) {
+    assert.match(part(r, 'Codex can read ~/.aws'), /This access is a best guess\. No setting says it for certain\./)
+    assert.doesNotMatch(part(r, 'Codex can read ~/.aws'), /how it works by default/)
+    // What the guessed sandbox refuses is a guess as well.
+    for (const target of ['Any website', 'Files outside the project', '~/.aws', 'Any shell command']) for (const g of r.grants.filter((x) => x.target === target)) assert.equal(g.confidence, 'guessed', `${g.action} ${target}`)
+  }
+  assert.doesNotMatch(text(codex('sandbox_mode = "read-only"\n', AWS)), /best guess/)
+  // Claude Code reads its own folder whatever the settings say. That one is certain.
+  const env = claude({ permissions: ask }, { [`${PROJECT}/.env`]: 'x' })
+  assert.match(part(env, 'Claude Code can read .env'), /No setting says so\. This is how it works by default\./i)
+  assert.match(part(claude({ permissions: { allow: ['Bash(*)'] } }), 'Claude Code can run any command'), /best guess/)
 })

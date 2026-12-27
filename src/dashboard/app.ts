@@ -1,9 +1,7 @@
 import type { AgentId, Finding, Fix, Report, Source } from '../model.ts'
 import { drawAccess } from './access.ts'
-import { el, get } from './dom.ts'
-import { byPlace, copyText, joinWords, place, reportView } from './view.ts'
-
-type Child = Node | string | null | undefined | false
+import { el, get, type Child } from './dom.ts'
+import { byPlace, copyText, GUESS, joinWords, place, reportView } from './view.ts'
 
 // --- Session token: taken from the address bar, then removed from it ---
 const KEY = 'traceguard-token'
@@ -89,15 +87,18 @@ function copyButton(fix: Fix, look: 'go' | 'link'): HTMLButtonElement {
 }
 
 const sourceLine = (s: Source) => el('li', {}, el('code', {}, `${place(s)}: ${s.says}`))
-const sourceList = (sources: Source[]) =>
-  sources.length > 0 ? el('ul', { class: 'where' }, ...sources.map(sourceLine)) : el('p', { class: 'where' }, 'No setting says so. This is how it works by default.')
+/** What was read, or what the answer rests on when no setting says it. */
+const sourceList = (sources: Source[], guessed: boolean): Child[] => [
+  guessed ? el('p', {}, GUESS) : sources.length === 0 && el('p', { class: 'where' }, 'No setting says so. This is how it works by default.'),
+  sources.length > 0 && el('ul', { class: 'where' }, ...sources.map(sourceLine)),
+]
 
 function row(f: Finding): HTMLElement {
   return el('details', {},
     el('summary', {}, f.title, el('span', {}, agentName(f.agent))),
     el('div', { class: 'more' },
       el('p', {}, f.reason),
-      sourceList(f.sources),
+      ...sourceList(f.sources, f.guessed),
       el('h3', {}, f.fix.title),
       el('p', {}, f.fix.text),
       ...changes(f.fix),
@@ -108,6 +109,7 @@ function row(f: Finding): HTMLElement {
 function fixPanel(f: Finding): HTMLElement {
   return el('div', { class: 'fix', id: 'fix', role: 'region', 'aria-labelledby': 'fix-title' },
     el('h2', { id: 'fix-title' }, f.fix.title),
+    f.guessed && el('p', {}, GUESS),
     el('p', {}, f.fix.text),
     ...changes(f.fix),
     el('div', { class: 'act' }, f.fix.changes.length > 0 && copyButton(f.fix, 'go'), el('span', {}, 'TraceGuard never edits your files.')))

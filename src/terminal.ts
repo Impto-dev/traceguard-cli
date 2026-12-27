@@ -9,6 +9,7 @@ export interface TextOptions {
 }
 
 export const joinWords = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
+export const GUESS = 'This access is a best guess. No setting says it for certain.'
 export const place = (s: { file: string; line: number | null }) => (s.line === null ? s.file : `${s.file}, line ${s.line}`)
 
 export function textReport(report: Report, { colour, width }: TextOptions): string {
@@ -56,7 +57,8 @@ export function textReport(report: Report, { colour, width }: TextOptions): stri
     say()
     say(f.title, 2, level(f))
     say(f.reason, 4)
-    if (f.sources.length === 0) say('Where: no setting says so. This is how it works by default.', 4)
+    if (f.guessed) say(GUESS, 4)
+    else if (f.sources.length === 0) say('Where: no setting says so. This is how it works by default.', 4)
     f.sources.forEach((s: Source, i) => say(`${i === 0 ? 'Where:' : '      '} ${place(s)}: ${s.says}`, 4))
     say(`Fix: ${f.fix.title}. ${f.fix.text}`, 4)
     let last = ''

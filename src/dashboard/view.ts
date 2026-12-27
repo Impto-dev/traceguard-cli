@@ -2,6 +2,7 @@
 import type { AgentId, Change, Finding, Fix, Grant, Report } from '../model.ts'
 
 export const joinWords = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
+export const GUESS = 'This access is a best guess. No setting says it for certain.'
 export const place = (s: { file: string; line: number | null }) => (s.line === null ? s.file : `${s.file}, line ${s.line}`)
 
 export interface ReportView {

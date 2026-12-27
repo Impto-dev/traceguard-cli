@@ -14,6 +14,7 @@ export function findRisks(scan: AgentScan): Finding[] {
   const add = (rule: Finding['rule'], key: string, title: string, reason: string, sources: Source[], fix: Fix, turnsRed: Grant[] | string[] = []) =>
     out.push({
       id: `${agent}:${rule}${key ? `:${key}` : ''}`, rule, level: rule <= 4 ? 'high' : 'medium', agent, title: own(title), reason: own(reason), sources: unique(sources), fix,
+      guessed: turnsRed.some((g) => typeof g !== 'string' && g.confidence === 'guessed'),
       grants: turnsRed.map((g) => (typeof g === 'string' ? g : g.id)),
     })
   const free = (g: Grant | undefined): g is Grant => g?.decision === 'allow'

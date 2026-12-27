@@ -192,6 +192,34 @@ describe('Report', { concurrency: 4 }, () => {
   })
 })
 
+describe('Guesses', { concurrency: 3 }, () => {
+  const guess = /This access is a best guess\. No setting says it for certain\./
+  const unset: Sample = { trusted: false, files: { ...samples.codexSafe.files, [`${HOME}/.codex/config.toml`]: 'approval_policy = "on-request"\n' } }
+
+  test('are named in the fix panel, the list and the cell details', async () => {
+    const o = await open(browser, unset)
+    assert.match(await o.page.innerText('#fix'), guess)
+    await openAll(o.page)
+    assert.match(await o.page.locator('details .more').first().innerText(), guess)
+    assert.doesNotMatch(await text(o.page), /how it works by default/)
+    await o.page.click('#tab-access')
+    for (const row of ['Any website', '~/.ssh']) {
+      await o.page.locator('tr').filter({ has: o.page.getByRole('rowheader', { name: row, exact: true }) }).locator('td button').click()
+      assert.match(await o.page.innerText('.detail'), guess, row)
+    }
+    await o.close()
+  })
+  test('are not claimed for real settings', async () => {
+    const o = await open(browser, samples.codexSafe)
+    await openAll(o.page)
+    assert.doesNotMatch(await text(o.page), guess)
+    await o.page.click('#tab-access')
+    await o.page.locator('tr').filter({ has: o.page.getByRole('rowheader', { name: '~/.ssh', exact: true }) }).locator('td button').click()
+    assert.doesNotMatch(await o.page.innerText('.detail'), guess)
+    await o.close()
+  })
+})
+
 describe('All access', { concurrency: 4 }, () => {
   const access = async (sample: Sample, options = {}) => {
     const o = await open(browser, sample, options)

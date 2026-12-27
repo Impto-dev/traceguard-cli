@@ -66,7 +66,7 @@ TraceGuard gives you visibility. It doesn't block anything, and an empty report 
 - What plugins, skills and connected apps add
 - What an MCP server does with its access
 
-When it isn't sure, it says "Can't tell". Agents change often, so a setting may have a new meaning before TraceGuard knows about it. The rules were last checked against the official docs on 27 December 2026.
+When it isn't sure, it says "Can't tell". When no setting says something but the agent's usual defaults do, it says so and calls it a best guess. Agents change often, so a setting may have a new meaning before TraceGuard knows about it. The rules were last checked against the official docs on 27 December 2026.
 
 ## Where it works
 

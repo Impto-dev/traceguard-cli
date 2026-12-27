@@ -1,4 +1,4 @@
-type Child = Node | string | null | undefined | false
+export type Child = Node | string | null | undefined | false
 
 /** Makes an element. Text always goes in as text, so nothing from a config can become HTML. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
