@@ -4,7 +4,7 @@ import type { Finding } from '../src/model.ts'
 import { makeHeadline } from '../src/headline.ts'
 import { scan } from '../src/scan.ts'
 import { textReport } from '../src/terminal.ts'
-import { HOME, machine, PROJECT, samples, type Sample } from './samples.ts'
+import { ANTIGRAVITY, HOME, machine, PROJECT, samples, type Sample } from './samples.ts'
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
 const GIT = { [`${PROJECT}/.git/HEAD`]: '' }
@@ -56,6 +56,23 @@ test('the same rules work for Codex', () => {
   const f = r.findings.find((x) => x.rule === 4)!
   assert.deepEqual([f.sources[0]!.file, f.sources[0]!.line], ['~/.codex/config.toml', 5])
   assert.doesNotMatch(json(r), /hunter2/)
+})
+
+test('the same rules work for Antigravity CLI', () => {
+  const agy = (settings: object, files: Record<string, string> = {}) => run({ [ANTIGRAVITY]: json(settings), ...files }, {})
+  const all = agy({ toolPermission: 'always-proceed' }, {
+    ...AWS,
+    [`${HOME}/.gemini/config/mcp_config.json`]: json({ mcpServers: { db: { command: 'npx', args: ['-y', 'db-mcp'], env: { DB_PASSWORD: 'hunter2hunter2' } } } }),
+    [`${PROJECT}/.agents/hooks.json`]: json({ check: { Stop: [{ command: 'x' }] } }),
+  })
+  assert.deepEqual(rules(all), [1, 2, 3, 4, 5, 6, 7, 8])
+  assert.doesNotMatch(json(all), /hunter2/)
+  // Its docs give no way to name a variable, so the fix must not promise one.
+  const fix = all.findings.find((f) => f.rule === 4)!.fix
+  assert.match(fix.title, /out of this file/)
+  assert.ok(fix.changes.every((c) => c.add.every((a) => !a.includes('${'))))
+  assert.deepEqual(rules(agy({ agentMode: '' }, AWS)), [])
+  assert.equal(all.headline!.before, 'Antigravity CLI can ')
 })
 
 test('when two files grant the same thing, the fix names both', () => {

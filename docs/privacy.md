@@ -6,6 +6,7 @@ TraceGuard has no account, no telemetry and no history. It sends nothing anywher
 
 - **Claude Code:** its settings in your home folder and the project, `~/.claude.json`, `.mcp.json`, and settings installed by your organisation
 - **Codex:** `config.toml`, rules and `hooks.json` in your home folder and the project, and settings installed by your organisation
+- **Antigravity CLI:** `~/.gemini/antigravity-cli/settings.json`, its MCP servers and saved rules in `~/.gemini/config`, and the MCP servers and hooks in the project's `.agents` folder
 
 If the project is part of a larger repository, it also checks the folders above it, up to the top of the repository.
 

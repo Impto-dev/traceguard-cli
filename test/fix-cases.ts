@@ -1,5 +1,5 @@
 // Made-up settings where a careless fix would loosen something, break a file or not work.
-import { CLAUDE_SYSTEM, HOME, PROJECT, type Sample } from './samples.ts'
+import { ANTIGRAVITY, CLAUDE_SYSTEM, HOME, PROJECT, type Sample } from './samples.ts'
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
 const GIT = { [`${PROJECT}/.git/HEAD`]: '' }
@@ -12,6 +12,7 @@ const project = (settings: object) => ({ [`${PROJECT}/.claude/settings.json`]: j
 const rules = (text: string, folder = `${HOME}/.codex`) => ({ [`${folder}/rules/default.rules`]: text })
 const profile = (body: string, name = 'p') => `default_permissions = "${name}"\n[permissions.${/^\w+$/.test(name) ? name : `"${name}"`}]\n${body}\n`
 const ask = { defaultMode: 'default' }
+const agy = (user: object, more: Record<string, string> = {}, rest: Partial<Sample> = {}): Sample => ({ ...rest, files: { ...GIT, ...SECRETS, [ANTIGRAVITY]: json(user), ...more } })
 
 export const fixCases: Record<string, Sample> = {
   // The one that was seen: nothing sets a sandbox, and the project isn't in git.
@@ -92,4 +93,26 @@ env = { C_TOKEN = "hunter7hunter7" }
   claudeManagedOnly: claude({ permissions: ask }, { [`${CLAUDE_SYSTEM}/managed-settings.json`]: json({ allowManagedPermissionRulesOnly: true, permissions: { allow: ['WebFetch'] } }) }),
   claudeSandbox: claude({ permissions: ask, sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }, {}, { platform: 'linux' }),
   claudeProjectAll: claude({ permissions: ask }, { ...project({ permissions: { allow: ['Bash(make *)', 'WebFetch'] }, enableAllProjectMcpServers: true, enabledMcpjsonServers: ['db'], statusLine: { type: 'command', command: 'x' }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'x' }] }] } }), [`${PROJECT}/.mcp.json`]: json({ mcpServers: { db: { command: 'npx db-mcp@latest', env: { DB_TOKEN: 'hunter2hunter2', DB_PASSWORD: 'hunter3hunter3' } } } }) }),
+
+  antigravityOddMode: agy({ agentMode: 'yolo', permissions: { allow: ['command(*)'] } }),
+  antigravityAlways: agy({ toolPermission: 'always-proceed' }),
+  // Leaving always-proceed must not wake auto mode, which reads files anywhere.
+  antigravityAlwaysBoxedAuto: agy({ agentMode: 'auto', toolPermission: 'always-proceed', enableTerminalSandbox: true, permissions: { allow: ['read_file(%HOME%/.aws)'] } }),
+  antigravityAlwaysBoxedUnset: agy({ toolPermission: 'always-proceed', enableTerminalSandbox: true, permissions: { allow: ['read_file(*)', 'write_file(*)'] } }),
+  antigravityAlwaysPlan: agy({ agentMode: 'plan', toolPermission: 'always-proceed', permissions: { deny: ['read_file(%HOME%/.ssh)'] } }),
+  antigravityUnsetRules: agy({ permissions: { allow: ['command(*)', 'read_url(*)', 'execute_url(*)', 'write_file(*)'] } }),
+  antigravityAutoRules: agy({ agentMode: 'auto', allowNonWorkspaceAccess: true, permissions: { allow: ['command(*)', 'read_url(*)', 'write_file(/srv/a)'] } }),
+  antigravityEdits: agy({ agentMode: 'accept-edits', allowNonWorkspaceAccess: true, permissions: { allow: ['write_file(/srv/a)', 'write_file(/srv/b)'] } }),
+  antigravityProceedBoxed: agy({ agentMode: '', toolPermission: 'proceed-in-sandbox', enableTerminalSandbox: true, permissions: { allow: ['command(*)', 'read_file(*)'] } }),
+  antigravityLaunchers: agy({ agentMode: '', permissions: { allow: ['command(bash -c)', 'command(python3)', 'command(regex:pwsh.*)', 'command(curl)', 'command(regex:wget( .*)?)', 'read_file(*)'] } }),
+  antigravitySenders: agy({ agentMode: '', permissions: { allow: ['command(regex:curl.*)', 'command(wget)', 'read_file(%HOME%/.aws)', 'read_file(.env)'] } }),
+  antigravityReads: agy({ agentMode: '', allowNonWorkspaceAccess: true }),
+  antigravityWriteReads: agy({ agentMode: '', permissions: { allow: ['write_file(%HOME%/.ssh)', 'write_file(%HOME%)'], deny: [] } }),
+  antigravityTilde: agy({ agentMode: '', permissions: { allow: ['write_file(~/notes)', 'read_file(*)'], deny: ['read_file(~/.aws)'] } }),
+  antigravityOtherRules: agy({ permissions: { allow: ['command(*)', 'read_url(*)', 'write_file(*)'] } }, { [`${HOME}/.gemini/config/config.json`]: json({ grants: { allow: ['command(ls)', 'write_file(/srv/x)', 'read_url(a.example.com)'] } }) }),
+  antigravityProject: agy({ agentMode: '' }, {
+    [`${PROJECT}/.agents/hooks.json`]: json({ a: { Stop: [{ command: 'x' }] }, b: { PreToolUse: [{ hooks: [{ command: 'y' }] }] } }),
+    [`${PROJECT}/.agents/mcp_config.json`]: json({ mcpServers: { db: { command: 'npx', args: ['-y', 'db-mcp@latest'], env: { DB_TOKEN: 'hunter2hunter2', DB_PASSWORD: 'hunter3hunter3' } }, web: { serverUrl: 'https://w.example.com', headers: { Authorization: 'Bearer hunter4hunter4' }, oauth: { clientId: 'x', clientSecret: 'hunter5hunter5' } } } }),
+  }),
+  antigravityNoSettings: { files: { ...GIT, ...SECRETS, [`${PROJECT}/.agents/mcp_config.json`]: json({ mcpServers: { db: { command: 'uvx', args: ['db-mcp'] } } }) } },
 }

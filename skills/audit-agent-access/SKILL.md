@@ -1,6 +1,6 @@
 ---
 name: audit-agent-access
-description: Shows what Claude Code and Codex can access in a project, using a read-only TraceGuard scan, and explains each risk and its fix in plain words. Use when someone asks what their AI agents can read, run or send, or asks to check agent permissions, MCP servers or hooks. Not for finding bugs in code or for blocking an agent.
+description: Shows what Claude Code, Codex and Antigravity CLI can access in a project, using a read-only TraceGuard scan, and explains each risk and its fix in plain words. Use when someone asks what their AI agents can read, run or send, or asks to check agent permissions, MCP servers or hooks. Not for finding bugs in code or for blocking an agent.
 ---
 
 # Audit agent access

@@ -26,7 +26,7 @@ Approvals and the sandbox are both off, so nothing stops a mistake.
 
 A token is written directly in the file. Anyone or anything that can read the file can use it. This is reported even when the server is switched off.
 
-**What to do:** move it to an environment variable, then make a new token and cancel the old one. It may still be in backups or git history.
+**What to do:** move it to an environment variable if the agent allows that, then make a new token and cancel the old one. It may still be in backups or git history.
 
 ## Medium
 

@@ -160,6 +160,10 @@ h1:focus { outline: none; }
   th:first-child { padding-left: 0; }
   td button { gap: 6px; padding: 0 6px; font-size: 13px; }
   thead th { font-size: 13px; }
+  /* Three agents side by side only fit with the dot above the word. */
+  .many thead th:first-child { width: 27%; }
+  .many thead th:not(:first-child) { padding: 0 5px; }
+  .many td button { flex-direction: column; justify-content: center; align-items: flex-start; gap: 3px; padding: 6px 5px; line-height: 1.25; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

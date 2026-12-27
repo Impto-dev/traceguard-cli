@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
-import { parseTree, type Node } from 'jsonc-parser'
+import { parse, parseTree, type Node } from 'jsonc-parser'
 import type { Change, Fix, Grant, Report } from '../src/model.ts'
 import { parseToml } from '../src/parse.ts'
 import type { Machine } from './samples.ts'
@@ -23,7 +23,8 @@ export function applyFix(m: Machine, fix: Fix, secrets: string[] = []): void {
 }
 
 function applyJson(text: string, changes: Change[], secrets: string[]): string {
-  const root = JSON.parse(text) as Json
+  // Antigravity's server file may hold comments.
+  const root = parse(text, [], { allowTrailingComma: true }) as Json
   const lineAt = (offset: number) => text.slice(0, offset).split('\n').length
   const nodes: { node: Node; path: (string | number)[]; line: number }[] = []
   const walk = (node: Node, path: (string | number)[], offset: number) => {
@@ -31,7 +32,7 @@ function applyJson(text: string, changes: Change[], secrets: string[]): string {
     if (node.type === 'array') node.children?.forEach((c, i) => walk(c, [...path, i], c.offset))
     if (node.type === 'object') for (const p of node.children ?? []) walk(p.children![1]!, [...path, p.children![0]!.value], p.offset)
   }
-  const tree = parseTree(text)!
+  const tree = parseTree(text, [], { allowTrailingComma: true })!
   walk(tree, [], tree.offset)
   const parentOf = (path: (string | number)[]) => path.slice(0, -1).reduce((at, k) => at[k as string], root) as any
 
@@ -49,15 +50,20 @@ function applyJson(text: string, changes: Change[], secrets: string[]): string {
       replaced.get(list)!.set(item.path.at(-1) as number, c.add.map((a) => JSON.parse(a)))
       continue
     }
-    const named = here.find((n) => n.path.at(-1) === key)
+    // A hook with a hidden name can only be found by its line.
+    const named = here.find((n) => n.path.at(-1) === key || (says === '"(hidden)" hook' && n.path.length === 1))
     if (named) {
       const owner = parentOf(named.path)
+      if (/\(the same, without the secret\)/.test(c.add.join())) {
+        owner[key] = JSON.parse(secrets.reduce((t, s) => t.replaceAll(s, ''), JSON.stringify(owner[key])))
+        continue
+      }
       if (/in place of the secret/.test(c.add.join())) {
         // The fix can only describe this one, because the arguments are hidden.
         owner[key] = JSON.parse(secrets.reduce((t, s) => t.replaceAll(s, '${TOKEN}'), JSON.stringify(owner[key])))
         continue
       }
-      delete owner[key]
+      delete owner[named.path.at(-1) as string]
       if (c.add.length) Object.assign(owner, JSON.parse(`{${c.add.join(',')}}`))
       continue
     }
@@ -84,6 +90,11 @@ function applyJson(text: string, changes: Change[], secrets: string[]): string {
       for (const [k, v] of Object.entries(JSON.parse(`{${c.add.join(',')}}`))) {
         assert.equal(root.permissions[k], undefined, `${k} is there already`)
         root.permissions[k] = v
+      }
+    } else if (where === 'at the top level of the file') {
+      for (const [k, v] of Object.entries(JSON.parse(`{${c.add.join(',')}}`))) {
+        assert.equal(root[k], undefined, `${k} is there already`)
+        root[k] = v
       }
     } else assert.fail(`can't follow "${where}"`)
   }

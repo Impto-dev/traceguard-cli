@@ -3,7 +3,7 @@ import type { Safe } from './safe.ts'
 
 export const SCHEMA_VERSION = 1
 
-export const AGENTS = ['claude-code', 'codex'] as const
+export const AGENTS = ['claude-code', 'codex', 'antigravity-cli'] as const
 export const KINDS = ['file', 'secret', 'command', 'network', 'mcp'] as const
 export const ACTIONS = ['read', 'write', 'run', 'send', 'use'] as const
 /** "unknown" is shown as "Can't tell". */

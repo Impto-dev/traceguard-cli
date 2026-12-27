@@ -1,3 +1,4 @@
+import { antigravity } from './adapters/antigravity.ts'
 import { claude } from './adapters/claude.ts'
 import { codex } from './adapters/codex.ts'
 import { secretPlaces } from './adapters/secrets.ts'
@@ -9,7 +10,7 @@ import { findRisks } from './rules.ts'
 import { VERSION } from './version.ts'
 
 /** Add a new tool here. */
-const ADAPTERS: Adapter[] = [claude, codex]
+const ADAPTERS: Adapter[] = [claude, codex, antigravity]
 
 /** Reads the config files and works out the report. Writes nothing and starts nothing. */
 export function scan(ctx: ScanContext, now = new Date()): Report {

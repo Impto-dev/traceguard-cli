@@ -50,7 +50,7 @@ export function drawAccess(report: Report, sources: (s: Source[], guessed: boole
       } }, 'Clear the search')
       return body.replaceChildren(search === '' ? el('p', { class: 'nothing' }, 'Nothing is allowed without asking.') : el('p', { class: 'nothing' }, 'Nothing matches. ', clear, ' to see everything.'))
     }
-    body.replaceChildren(el('table', {},
+    body.replaceChildren(el('table', { class: agents.length > 2 && 'many' },
       el('caption', { class: 'unseen' }, 'What each agent can access'),
       el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'On this computer'), ...agents.map((a) => el('th', { scope: 'col' }, a.name)))),
       ...shown.map((g) => el('tbody', {},

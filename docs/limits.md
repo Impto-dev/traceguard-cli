@@ -11,7 +11,16 @@ It reads settings files, so it can't see:
 - What an MCP server does with its access
 - What an agent did in the past
 
-It supports Claude Code and Codex only.
+It supports Claude Code, Codex and Antigravity CLI only.
+
+## Antigravity CLI
+
+Support is new. It follows the official docs and was tested with made-up settings, not with the real tool.
+
+- With no mode set, the start mode depends on your account and computer, so much of the report says "Can't tell".
+- Its docs don't say when it asks before reading `.env`, so that says "Can't tell" too unless a rule covers it.
+- `/permissions` can save rules in files whose format isn't documented. TraceGuard sees which kinds of rule are there, then says "best guess" or "Can't tell".
+- The Antigravity app and IDE keep their own rules, which TraceGuard doesn't read.
 
 ## "Can't tell"
 

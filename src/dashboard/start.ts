@@ -11,7 +11,7 @@ export interface Listed {
 /** What to open: a project from the list, or a pasted path. */
 export type Pick = { id: string } | { path: string }
 
-const NAMES: Record<AgentId, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
+const NAMES: Record<AgentId, string> = { 'claude-code': 'Claude Code', codex: 'Codex', 'antigravity-cli': 'Antigravity CLI' }
 const HELP: Record<string, [example: string, how: string]> = {
   win32: ['C:\\Users\\you\\code\\my-project', 'In File Explorer, right-click the folder and choose "Copy as path".'],
   darwin: ['/Users/you/code/my-project', 'In Finder, right-click the folder, hold Option and choose "Copy … as Pathname".'],

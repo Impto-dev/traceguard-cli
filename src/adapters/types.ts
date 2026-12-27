@@ -13,6 +13,8 @@ export interface ServerFact {
   /** The package it downloads, and whether its version is fixed. */
   pkg: PackageUse | null
   secrets: { type: SecretType; where: Safe; source: Source; changes: Change[] }[]
+  /** Set when the agent has no documented way to name an environment variable instead. */
+  secretFix?: { title: Safe; text: Safe }
 }
 
 /** Access given by a file that came with the project. */

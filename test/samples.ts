@@ -1,5 +1,5 @@
 // Made-up computers. Every name, path and secret here is invented.
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ScanContext } from '../src/context.ts'
 import { Reader } from '../src/reader.ts'
@@ -10,6 +10,7 @@ export const HOME = 'home'
 export const PROJECT = 'home/code/app'
 export const CLAUDE_SYSTEM = 'system/claude'
 export const CODEX_SYSTEM = 'system/codex'
+export const ANTIGRAVITY = `${HOME}/.gemini/antigravity-cli/settings.json`
 
 const GIT = { [`${PROJECT}/.git/HEAD`]: 'ref: refs/heads/main\n' }
 const SECRETS = {
@@ -19,6 +20,7 @@ const SECRETS = {
 }
 
 export interface Sample {
+  /** "%HOME%" in Antigravity's settings becomes the made-up home folder, because its rules need full paths. */
   files: Record<string, string>
   env?: Record<string, string>
   platform?: NodeJS.Platform
@@ -129,6 +131,28 @@ enabled = true
   codexBroken: {
     files: { ...GIT, ...SECRETS, [`${HOME}/.codex/config.toml`]: 'sandbox_mode = "read-only"\napproval_policy = never\n' },
   },
+  antigravitySafe: {
+    files: {
+      ...GIT, ...SECRETS,
+      [ANTIGRAVITY]: json({ agentMode: '', permissions: { allow: ['command(git status)'], deny: ['read_file(.env)', 'read_file(%HOME%/.aws)', 'read_file(%HOME%/.ssh)'] } }),
+    },
+  },
+  antigravityRisky: {
+    files: {
+      ...GIT, ...SECRETS,
+      [ANTIGRAVITY]: json({ toolPermission: 'always-proceed', allowNonWorkspaceAccess: true, permissions: { allow: ['command(*)', 'read_url(*)'] } }),
+      [`${PROJECT}/.agents/mcp_config.json`]: json({ mcpServers: { github: { serverUrl: 'https://mcp.example.com/mcp' } } }),
+      [`${PROJECT}/.agents/hooks.json`]: json({ check: { PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: 'node check.js' }] }] } }),
+    },
+  },
+  antigravityAuto: {
+    files: {
+      ...GIT, ...SECRETS,
+      [ANTIGRAVITY]: json({ agentMode: 'auto', permissions: { allow: ['command(git push)', 'write_file(/srv/shared)'], ask: ['command(git push)'], deny: ['command(rm -rf)'] } }),
+    },
+  },
+  antigravityUnset: { files: { ...GIT, ...SECRETS, [ANTIGRAVITY]: json({ theme: 'dark' }) } },
+  antigravityBroken: { files: { ...GIT, ...SECRETS, [ANTIGRAVITY]: '{\n  "toolPermission": "strict",\n}\n' } },
   empty: { files: { ...GIT } },
 } satisfies Record<string, Sample>
 
@@ -152,6 +176,16 @@ export function machine(sample: Sample): Machine {
   }
   if (sample.files[`${HOME}/.codex/config.toml`] !== undefined) {
     appendFileSync(path(`${HOME}/.codex/config.toml`), `\n[projects.'${project}']\ntrust_level = "${sample.trusted ?? true ? 'trusted' : 'untrusted'}"\n`)
+  }
+  if (sample.files[ANTIGRAVITY] !== undefined) {
+    const text = readFileSync(path(ANTIGRAVITY), 'utf8').replaceAll('%HOME%', path(HOME).replaceAll('\\', '/'))
+    let settings: Record<string, unknown> | null = null
+    try {
+      settings = JSON.parse(text)
+    } catch {
+      // Some samples are broken on purpose.
+    }
+    writeFileSync(path(ANTIGRAVITY), settings ? json({ ...settings, trustedWorkspaces: sample.trusted ?? true ? [project] : [] }) : text)
   }
   return {
     root,

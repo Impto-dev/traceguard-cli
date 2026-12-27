@@ -9,7 +9,7 @@ body:
     id: agent
     attributes:
       label: Which agent is it about?
-      options: [Claude Code, Codex, Both, Neither]
+      options: [Claude Code, Codex, Antigravity CLI, More than one, None]
     validations:
       required: true
   - type: textarea

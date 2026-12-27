@@ -1,6 +1,6 @@
 // Made-up computers with a different fake secret in every place one could appear.
 import type { Sample } from './samples.ts'
-import { HOME, PROJECT } from './samples.ts'
+import { ANTIGRAVITY, HOME, PROJECT } from './samples.ts'
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
 
@@ -95,7 +95,47 @@ ${s('rules junk', 'rulesjunksecret')}
     [`${PROJECT}/.codex/hooks.json`]: json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `${trapLine} ${s('codex hook', 'codexhooksecret')}` }] }] } }),
   }
 
+  const antigravity = {
+    [`${PROJECT}/.git/HEAD`]: '',
+    [`${PROJECT}/.env`]: 'x',
+    [`${HOME}/.aws/credentials`]: 'x',
+    [`${HOME}/.gemini/oauth_creds.json`]: json({ access_token: s('agy sign-in', 'agysigninvalue') }),
+    [ANTIGRAVITY]: json({
+      toolPermission: 'always-proceed',
+      agentMode: s('agy mode', 'ghp_1q9w3e8r2t7y4u6i5o0p1a2s'),
+      statusLine: { type: 'command', command: s('agy status line', 'agystatuslineword') },
+      sandboxProxy: { http: { host: 'proxy.example.com', username: s('agy proxy user', 'agyproxyusername'), password: s('agy proxy password', 'agyproxypassword') } },
+      permissions: {
+        allow: [
+          'command(*)',
+          `command(curl -H "Authorization: Bearer ${s('agy rule header', 'agyruleheader')}")`,
+          `command(regex:deploy --api-key ${s('agy rule flag', 'agydeployflag')} .*)`,
+          `read_file(/srv/${s('agy rule path', 'ghp_2w8e4r6t1y9u3i7o5p0a2s4d')})`,
+          `read_url(${s('agy rule site', 'sk-agysite1234567')}.example.com)`,
+          `mcp(x/${s('agy rule tool', 'ghp_3e7r5t2y8u1i9o4p6a0s3d5f')})`,
+          `unsandboxed(login --token ${s('agy unsandboxed', 'agyunsandboxedtoken')})`,
+          `not a rule ${s('agy broken rule', 'agybrokenrule')}`, 42,
+        ],
+        deny: [`command(echo password=${s('agy deny rule', 'agydenyrule')})`],
+      },
+      [s('agy unknown setting', 'ghp_4r6t8y3u5i2o7p9a1s0d4f6g')]: s('agy unknown value', 'agyunknownvalue'),
+    }),
+    [`${HOME}/.gemini/config/config.json`]: json({ [`grants ${s('agy other name', 'ghp_5t5y7u4i8o1p3a6s2d9f0g7h')}`]: { allow: [`command(echo ${s('agy other rule', 'agyotherrulevalue')})`] }, note: s('agy other value', 'agyothervalue') }),
+    [`${HOME}/.gemini/config/projects/${s('agy project file', '8d2f6b1c-3e5a-4c7d-9b0e-1a4f6c8e2d3b')}.json`]: json({ allow: [`mcp(${s('agy project rule', 'agyprojectrule')}/*)`] }),
+    [`${HOME}/.gemini/config/mcp_config.json`]: `{\n  // ${s('agy comment', 'agycommentsecret')}\n${json({
+      mcpServers: {
+        a: { command: 'npx', args: ['-y', 'a-mcp', '--password', s('agy arg', 'agyargpassword')], cwd: `/srv/${s('agy cwd', 'agycwdvalueword')}`, env: { TOKEN: s('agy env', 'agyenvtoken'), PLAIN: s('agy plain env', 'agyplainenv') } },
+        b: { serverUrl: `https://u:${s('agy url password', 'agyurlpassword')}@b.example.com/${s('agy url path', 'agyurlpathword')}?token=${s('agy url query', 'agyurlquery')}`, headers: { Authorization: `Bearer ${s('agy header', 'agyheadertoken')}`, 'X-Team': s('agy plain header', 'agyplainheader') }, oauth: { clientId: s('agy client', 'agyclientidword'), clientSecret: s('agy oauth', 'agyoauthsecret') } },
+        [s('agy server name', 'ghp_6y4u6i3o9p2a5s7d1f8g0h6j')]: { url: 'https://n.example.com' },
+        trap,
+      },
+    }).slice(1)}`,
+    [`${PROJECT}/.agents/hooks.json`]: json({ [s('agy hook name', 'ghp_7u3i5o2p8a4s6d9f1g7h0j5k')]: { Stop: [{ command: `${trapLine} ${s('agy hook', 'agyhooksecret')}` }] } }),
+  }
+
   const broken = {
+    [ANTIGRAVITY]: `{ "permissions": { "allow": ["command(x ${s('agy broken', 'agybrokensettings')})" "oops"`,
+    [`${HOME}/.gemini/config/mcp_config.json`]: `{ "mcpServers": { "a": { "env": { "T": "${s('agy broken servers', 'agybrokenservers')}\n`,
     [`${PROJECT}/.git/HEAD`]: '',
     [`${HOME}/.claude/settings.json`]: `{ "permissions": { "allow": ["Bash(x ${s('broken settings', 'brokensettingssecret')})" "oops"`,
     [`${PROJECT}/.mcp.json`]: `{ "mcpServers": { "a": { "env": { "T": "${s('broken servers', 'brokenserverssecret')}\n`,
@@ -106,6 +146,7 @@ ${s('rules junk', 'rulesjunksecret')}
   return [
     { name: 'claude', sample: { files: claudeFiles, claudeJson }, secrets },
     { name: 'codex', sample: { files: codex }, secrets },
+    { name: 'antigravity', sample: { files: antigravity }, secrets },
     { name: 'broken', sample: { files: broken }, secrets },
   ]
 }

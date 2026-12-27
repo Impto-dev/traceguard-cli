@@ -292,6 +292,27 @@ describe('All access', { concurrency: 4 }, () => {
       await o.close()
     }))
   })
+
+  test('three agents fit side by side at 360px, with no word cut or run into the next', async () => {
+    const three: Sample = { files: { ...both.files, ...samples.antigravityAuto.files } }
+    for (const width of [360, 1280]) {
+      const o = await access(three, { viewport: { width, height: 700 } })
+      assert.deepEqual(await o.page.locator('thead th').allInnerTexts(), ['On this computer', 'Claude Code', 'Codex', 'Antigravity CLI'])
+      assert.equal(await sideways(o.page), false)
+      assert.deepEqual(await faint(o.page), [])
+      const tight = await o.page.evaluate(() => {
+        const wide = (e: Element) => {
+          const range = document.createRange()
+          range.selectNodeContents(e)
+          return range.getBoundingClientRect().right > e.closest('td, th')!.getBoundingClientRect().right + 0.5
+        }
+        // Three lines in a heading would mean that a word was split.
+        return [...document.querySelectorAll('td button, thead th')].filter((e) => wide(e) || (e.tagName === 'TH' && e.getClientRects()[0]!.height > 60)).map((e) => e.textContent)
+      })
+      assert.deepEqual(tight, [], `${width}px`)
+      await o.close()
+    }
+  })
 })
 
 describe('Hostile settings', { concurrency: 3 }, () => {

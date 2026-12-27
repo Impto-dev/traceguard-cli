@@ -2,7 +2,7 @@
 
 **See what your AI coding agents can access.**
 
-TraceGuard reads the settings of Claude Code and Codex, then tells you in plain words what they can do without asking you. It is free, open source and runs only on your computer.
+TraceGuard reads the settings of Claude Code, Codex and Antigravity CLI, then tells you in plain words what they can do without asking you. It is free, open source and runs only on your computer.
 
 ![A TraceGuard report on made-up settings](docs/report.png)
 

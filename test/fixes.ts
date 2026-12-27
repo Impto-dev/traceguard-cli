@@ -9,7 +9,7 @@ import { scan } from '../src/scan.ts'
 import { applyFix, looser, undecided } from './apply.ts'
 import { fixCases } from './fix-cases.ts'
 import { leakSamples } from './leaks.ts'
-import { machine, samples, type Machine, type Sample } from './samples.ts'
+import { ANTIGRAVITY, machine, samples, type Machine, type Sample } from './samples.ts'
 
 /** Other projects on the same computer. A fix in your own file reaches them too. */
 const OTHERS = ['trusted', 'untrusted', 'new', 'loose']
@@ -24,6 +24,15 @@ export function build(sample: Sample, platform: NodeJS.Platform): Machine {
   }
   const codex = join(home, '.codex', 'config.toml')
   if (existsSync(codex)) appendFileSync(codex, `[projects.'${at('trusted')}']\ntrust_level = "trusted"\n[projects.'${at('untrusted')}']\ntrust_level = "untrusted"\n`)
+  const agy = join(m.root, ANTIGRAVITY)
+  if (existsSync(agy)) {
+    try {
+      const all = JSON.parse(readFileSync(agy, 'utf8'))
+      writeFileSync(agy, JSON.stringify({ ...all, trustedWorkspaces: [...all.trustedWorkspaces, at('trusted')] }, null, 2))
+    } catch {
+      // Broken on purpose.
+    }
+  }
   const state = join(home, '.claude.json')
   if (existsSync(state)) {
     const all = JSON.parse(readFileSync(state, 'utf8'))

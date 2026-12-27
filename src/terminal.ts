@@ -47,7 +47,7 @@ export function textReport(report: Report, { colour, width }: TextOptions): stri
 
   if (found.length === 0) {
     say('No agents found.', 0, bold)
-    say('TraceGuard looked for Claude Code and Codex in:')
+    say(`TraceGuard looked for ${joinWords(report.agents.map((a) => a.name))} in:`)
     for (const file of new Set(report.agents.flatMap((a) => a.lookedIn))) say(file, 2)
     return `${out.join('\n')}\n`
   }

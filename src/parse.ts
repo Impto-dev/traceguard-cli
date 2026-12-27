@@ -62,12 +62,13 @@ function lineFinder(text: string): (offset: number) => number {
   }
 }
 
-export function parseJson(text: string): Parsed {
+/** Some files allow comments and a comma after the last item. */
+export function parseJson(text: string, comments = false): Parsed {
   const lineAt = lineFinder(text)
   const errors: ParseError[] = []
   let tree: Node | undefined
   try {
-    tree = parseTree(text, errors, { disallowComments: true, allowTrailingComma: false })
+    tree = parseTree(text, errors, { disallowComments: !comments, allowTrailingComma: comments })
   } catch {
     return { ok: false, line: null }
   }

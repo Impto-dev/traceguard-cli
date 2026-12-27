@@ -45,7 +45,7 @@ export function findRisks(scan: AgentScan): Finding[] {
     add(4, server.name, `The ${server.name} server has ${an(list(what))} in its config`,
       `Anyone or anything that can read the file can use it. Found in ${list(server.secrets.map((s) => s.where))}. The value is hidden.`,
       server.secrets.map((s) => s.source),
-      { title: own(`Move the ${server.name} secret to an environment variable`), text: own('Then make a new one and cancel the old one. This doesn\'t remove it from backups or git history.'), changes: server.secrets.flatMap((s) => s.changes) },
+      { ...(server.secretFix ?? { title: own(`Move the ${server.name} secret to an environment variable`), text: own('Then make a new one and cancel the old one. This doesn\'t remove it from backups or git history.') }), changes: server.secrets.flatMap((s) => s.changes) },
       server.active ? [server.grant] : [])
   }
   // 5.

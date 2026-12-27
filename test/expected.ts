@@ -11,6 +11,8 @@ const FILES: Record<string, [string, Scope]> = {
   mcp: ['.mcp.json', 'project'],
   codex: ['~/.codex/config.toml', 'user'],
   codexProject: ['.codex/config.toml', 'project'],
+  agy: ['~/.gemini/antigravity-cli/settings.json', 'user'],
+  agyMcp: ['.agents/mcp_config.json', 'project'],
 }
 
 /** "user:5" means line 5 of the user settings file. */
@@ -55,8 +57,10 @@ function row(agent: AgentId, name: string | [Kind, Action, string], decision: De
 
 const claude = (...args: Parameters<typeof row> extends [AgentId, ...infer R] ? R : never) => row('claude-code', ...args)
 const codex = (...args: Parameters<typeof row> extends [AgentId, ...infer R] ? R : never) => row('codex', ...args)
+const agy = (...args: Parameters<typeof row> extends [AgentId, ...infer R] ? R : never) => row('antigravity-cli', ...args)
 const command = (text: string): [Kind, Action, string] => ['command', 'run', text]
 const box = { sandboxed: true }
+const maybe = { confidence: 'guessed' } as const
 const guess = { sandboxed: true, confidence: 'guessed' } as const
 
 export const expected: Record<keyof typeof samples, Grant[]> = {
@@ -180,5 +184,55 @@ export const expected: Record<keyof typeof samples, Grant[]> = {
     codex('search', 'allow'),
   ],
   codexBroken: ['readProject', 'writeProject', 'readOutside', 'writeOutside', 'env', 'ssh', 'aws', 'anyCommand', 'website', 'search'].map((name) => codex(name, 'unknown')),
+  antigravitySafe: [
+    agy('readProject', 'allow'),
+    agy('writeProject', 'ask', ['agy:2']),
+    agy('readOutside', 'ask'),
+    agy('writeOutside', 'ask'),
+    agy('env', 'deny', ['agy:8']),
+    agy('ssh', 'deny', ['agy:10']),
+    agy('aws', 'deny', ['agy:9']),
+    agy('anyCommand', 'ask', ['agy:2']),
+    agy(command('git status'), 'allow', ['agy:5']),
+    agy('website', 'ask'),
+    agy('search', 'ask', [], maybe),
+  ],
+  antigravityRisky: [
+    agy('readProject', 'allow'),
+    agy('writeProject', 'allow', ['agy:2', 'agy:6']),
+    agy('readOutside', 'allow', ['agy:3', 'agy:2', 'agy:6']),
+    agy('writeOutside', 'allow', ['agy:2', 'agy:6']),
+    agy('env', 'allow', ['agy:2', 'agy:6']),
+    agy('ssh', 'allow', ['agy:3', 'agy:2', 'agy:6']),
+    agy('aws', 'allow', ['agy:3', 'agy:2', 'agy:6']),
+    agy('anyCommand', 'allow', ['agy:2', 'agy:6']),
+    agy('website', 'allow', ['agy:2', 'agy:7', 'agy:6']),
+    agy('search', 'allow', ['agy:2'], maybe),
+    agy(['mcp', 'use', 'github'], 'allow', ['agy:2', 'agyMcp:3']),
+  ],
+  antigravityAuto: [
+    agy('readProject', 'allow'),
+    agy('writeProject', 'allow', ['agy:2'], maybe),
+    agy('readOutside', 'allow', ['agy:2'], maybe),
+    agy('writeOutside', 'unknown', ['agy:2']),
+    agy(['file', 'write', '/srv/shared'], 'allow', ['agy:6']),
+    // The docs don't say when it asks about .env.
+    agy('env', 'unknown'),
+    agy('ssh', 'allow', ['agy:2'], maybe),
+    agy('aws', 'allow', ['agy:2'], maybe),
+    agy('anyCommand', 'unknown', ['agy:2']),
+    agy(command('git push'), 'ask', ['agy:9', 'agy:5']),
+    agy(command('rm -rf'), 'deny', ['agy:12']),
+    agy('website', 'ask'),
+    agy('search', 'ask', [], maybe),
+  ],
+  // With no mode set, it depends on the account and the computer.
+  antigravityUnset: [
+    agy('readProject', 'allow'),
+    ...(['writeProject', 'readOutside', 'writeOutside', 'env', 'ssh', 'aws', 'anyCommand'] as const).map((name) => agy(name, 'unknown')),
+    agy('website', 'ask'),
+    agy('search', 'ask', [], maybe),
+  ],
+  antigravityBroken: ['readProject', 'writeProject', 'readOutside', 'writeOutside', 'env', 'ssh', 'aws', 'anyCommand', 'website', 'search'].map((name) => agy(name, 'unknown')),
   empty: [],
 }
