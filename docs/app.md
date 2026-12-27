@@ -2,7 +2,7 @@
 
 This version is one file. Double-click it, pick a project and see the same report as the command line version. You don't need Node, npm or any commands.
 
-**There is no public download yet.** For now you have to [build it yourself](#build-it), or get it from someone you trust who did.
+**[Download it from GitHub](https://github.com/Impto-dev/traceguard-cli/releases/latest).** Get it only from there, or [build it yourself](#build-it).
 
 ![The start screen, with made-up projects](start.png)
 

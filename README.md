@@ -37,7 +37,7 @@ It prints a report and opens a dashboard in your browser. Press Ctrl+C to stop.
 
 ## Use it without a terminal
 
-There is also a version you open with a double-click: pick a project and see the same report. It needs no Node, npm or commands. There is no public download yet, so for now you have to [build it](docs/app.md#build-it).
+There is also a version you open with a double-click: pick a project and see the same report. It needs no Node, npm or commands. [Download it](https://github.com/Impto-dev/traceguard-cli/releases/latest) for Windows, macOS or Linux.
 
 - **It isn't signed.** Windows says "Windows protected your PC", and macOS says it can't check the app. Smart App Control on Windows may block it completely. Don't turn off your computer's security to run it.
 - **Only Windows was tried on a real computer.** The macOS and Linux versions are new and untested by hand.
