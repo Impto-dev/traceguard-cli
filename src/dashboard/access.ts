@@ -43,8 +43,12 @@ export function drawAccess(report: Report, sources: (s: Source[], guessed: boole
   function table() {
     const shown = filterTable(groups, search, withoutAsking)
     if (shown.length === 0) {
-      const why = search === '' ? 'Nothing is allowed without asking.' : 'Nothing matches. Clear the search to see everything.'
-      return body.replaceChildren(el('p', { class: 'nothing' }, why))
+      const clear = el('button', { type: 'button', class: 'link', click: () => {
+        search = box.value = ''
+        count()
+        box.focus()
+      } }, 'Clear the search')
+      return body.replaceChildren(search === '' ? el('p', { class: 'nothing' }, 'Nothing is allowed without asking.') : el('p', { class: 'nothing' }, 'Nothing matches. ', clear, ' to see everything.'))
     }
     body.replaceChildren(el('table', {},
       el('caption', { class: 'unseen' }, 'What each agent can access'),

@@ -41,10 +41,24 @@ function stop(text = WORDS.stopped) {
   for (const id of ['rescan', 'back', 'quit']) (get(id) as HTMLButtonElement).disabled = true
 }
 
+/** Says it is reading, but only when that takes long enough to notice. Returns how to stop saying it. */
+function reading(): () => void {
+  const timer = setTimeout(() => (get('scope').textContent = 'Reading your settings…'), 300)
+  return () => clearTimeout(timer)
+}
+let scannedTimer = 0
+/** A quick scan often changes nothing on screen, so the button says that it ran. */
+function scanned() {
+  const button = get('rescan')
+  button.textContent = 'Scanned'
+  clearTimeout(scannedTimer)
+  scannedTimer = window.setTimeout(() => (button.textContent = 'Scan again'), 2000)
+  say('Scan finished.')
+}
+
 async function load(path: string, method: string) {
-  const scope = get('scope')
   const button = get('rescan') as HTMLButtonElement
-  scope.textContent = 'Reading your settings…'
+  const done = reading()
   button.disabled = true
   try {
     const answer = await call(path, method)
@@ -55,11 +69,12 @@ async function load(path: string, method: string) {
       notice(null)
       chosen = 0
       draw()
-      if (method === 'POST') say('Scan finished.')
+      if (method === 'POST') scanned()
     }
   } catch {
     stop()
   } finally {
+    done()
     button.disabled = stopped
     showScope()
   }
@@ -75,7 +90,7 @@ async function open(what: Pick): Promise<string | null> {
   const mine = ++visit
   const first = report === null
   const rescan = get('rescan') as HTMLButtonElement
-  get('scope').textContent = 'Reading your settings…'
+  const done = reading()
   rescan.disabled = true
   try {
     const answer = await call('/api/open', 'POST', JSON.stringify(what))
@@ -98,12 +113,14 @@ async function open(what: Pick): Promise<string | null> {
     document.title = `${report.project}, TraceGuard`
     // The button that was pressed is gone, so start reading from the top.
     if (first) focusTop()
-    say('Scan finished.')
+    if (first) say('Scan finished.')
+    else scanned()
     return null
   } catch {
     stop()
     return null
   } finally {
+    done()
     if (mine === visit) {
       rescan.disabled = stopped
       showScope()
@@ -231,7 +248,7 @@ function drawReport(r: Report): Child[] {
     return [
       el('h1', {}, 'No agents found.'),
       el('p', { class: 'why' }, `TraceGuard looked for ${joinWords(r.agents.map((a) => a.name as string))} in these places:`),
-      el('ul', { class: 'plain where' }, ...[...new Set(r.agents.flatMap((a) => a.lookedIn as string[]))].map((f) => el('li', {}, el('code', {}, f)))),
+      ...r.agents.map((a) => el('section', {}, el('h2', {}, a.name), el('ul', { class: 'plain where' }, ...[...new Set(a.lookedIn as string[])].map((f) => el('li', {}, el('code', {}, f)))))),
     ]
   }
   const view = reportView(r)
@@ -267,7 +284,7 @@ function drawReport(r: Report): Child[] {
     ...r.agents.filter((a) => a.found).map((a) =>
       el('details', { open: r.findings.length === 0 },
         el('summary', {}, a.name),
-        el('div', { class: 'more' }, el('ul', { class: 'plain' }, ...r.cannotSee.filter((c) => c.agent === a.id).map((c) => el('li', {}, c.text))))))))
+        el('div', { class: 'more' }, el('ul', { class: 'plain' }, ...r.cannotSee.filter((c) => c.agent === a.id).map((c) => el('li', {}, ...c.text.split(/(--[\w-]+)/).map((part, i) => (i % 2 ? el('span', { class: 'flag' }, part) : part))))))))))
   return out
 }
 

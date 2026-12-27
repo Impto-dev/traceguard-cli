@@ -77,7 +77,7 @@ describe('Report', { concurrency: 4 }, () => {
     const top = () => o.page.locator('h1').boundingBox()
     const before = await top()
     await o.page.click('#rescan')
-    assert.equal(await o.page.innerText('#scope'), 'Reading your settings…')
+    await o.page.waitForFunction(() => document.querySelector('#scope')!.textContent === 'Reading your settings…')
     assert.deepEqual(await top(), before)
     assert.equal(await o.page.isDisabled('#rescan'), true)
     release()

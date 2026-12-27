@@ -10,6 +10,7 @@
   --text: #17233a;
   --quiet: #566178;
   --link: #98a3b7;
+  --edge: #7b879d;
   --red: #b8321f;
   --red-line: #e3a79e;
   --red-back: #fbe5e1;
@@ -18,12 +19,17 @@
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-body { background: var(--page); color: var(--text); font: 400 15px/1.5 "Public Sans", sans-serif; }
+body { background: var(--page); color: var(--text); font: 400 15px/1.5 "Public Sans", sans-serif; -webkit-font-smoothing: antialiased; }
 .page { max-width: 1104px; margin: 0 auto; padding: 20px 32px 32px; }
 code { font: 13px/1.6 "Cascadia Mono", Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; transition: color 120ms, background-color 120ms, border-color 120ms; }
 button:disabled { color: var(--quiet); cursor: default; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+/* Small words, big targets: the area reaches 40px, or 44px under a finger. */
+header button, .link { position: relative; }
+header button::before, .link::before { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 40px); height: 40px; translate: -50% -50%; }
+nav button::before { top: calc(50% + 1px); }
+.flag { white-space: nowrap; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .quiet { color: var(--quiet); }
 
@@ -32,17 +38,16 @@ header b { font-weight: 600; }
 #scope { flex: 1; min-width: 0; color: var(--quiet); overflow-wrap: anywhere; }
 nav { display: flex; gap: 20px; }
 nav button { padding: 2px 0; border-bottom: 2px solid transparent; }
-nav button:hover { border-color: var(--link); }
 nav button[aria-current] { font-weight: 600; border-color: var(--text); }
 /* Holds the width of the bold word, so switching tabs moves nothing. */
 nav button::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .link { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--link); }
-.link:hover:enabled { text-decoration-color: currentColor; }
+#rescan { min-width: 78px; }
 .notice { margin: -20px 0 28px; padding: 13px 20px; background: var(--panel); border-radius: 3px; font-weight: 500; }
 
 h1 { max-width: 19em; font-size: clamp(25px, 5vw, 38px); line-height: 1.28; font-weight: 500; letter-spacing: -0.02em; text-wrap: pretty; }
 h1 button { display: inline; color: var(--red); border-bottom: 2px solid var(--red-line); letter-spacing: inherit; }
-h1 button:hover, h1 button[aria-pressed="true"] { background: var(--red-back); }
+h1 button[aria-pressed="true"] { background: var(--red-back); }
 .why { margin-top: 14px; color: var(--quiet); }
 h2 { font-size: 16px; font-weight: 600; }
 section { margin-top: 40px; }
@@ -52,7 +57,7 @@ section > h2 { margin-bottom: 8px; }
 .fix > p { color: var(--quiet); max-width: 68ch; }
 .act { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 16px; color: var(--quiet); }
 .go { min-width: 92px; padding: 9px 16px; border-radius: 3px; background: var(--text); color: #fff; text-align: center; }
-.go:hover { background: #263858; }
+.go:active:enabled { background: #0c1526; }
 
 .change { margin-top: 12px; }
 .change code { display: block; }
@@ -62,9 +67,9 @@ section > h2 { margin-bottom: 8px; }
 
 details { border-top: 1px solid var(--line); }
 details:last-of-type { border-bottom: 1px solid var(--line); }
-summary { display: grid; grid-template-columns: 1fr auto; gap: 16px; padding: 13px 0; list-style: none; cursor: pointer; transition: background-color 120ms; overflow-wrap: anywhere; }
+summary { display: grid; grid-template-columns: 1fr auto; gap: 16px; padding: 13px 0; list-style: none; cursor: pointer; overflow-wrap: anywhere; }
 summary::-webkit-details-marker { display: none; }
-summary:hover { background: var(--panel); }
+summary:active { background: var(--line); }
 summary span { color: var(--quiet); }
 .more { padding: 0 0 18px; color: var(--quiet); }
 .more > p { max-width: 68ch; }
@@ -79,7 +84,7 @@ summary span { color: var(--quiet); }
 .plain code { color: var(--text); }
 
 .find { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
-.find input[type="search"] { flex: 1; min-width: 200px; height: 36px; padding: 0 12px; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--link); border-radius: 3px; }
+.find input[type="search"] { flex: 1; min-width: 200px; height: 36px; padding: 0 12px; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--edge); border-radius: 3px; }
 .find input::placeholder { color: var(--quiet); opacity: 1; }
 .find label { display: flex; gap: 8px; align-items: center; height: 36px; cursor: pointer; }
 .find input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--text); }
@@ -92,7 +97,6 @@ thead th { position: sticky; top: 0; z-index: 1; height: 42px; font-weight: 600;
 thead th:first-child { width: 44%; }
 .group th { height: 46px; padding-top: 16px; font-size: 13px; color: var(--quiet); }
 tbody tr:not(.group, .detail) { height: 42px; border-top: 1px solid var(--line); }
-tbody tr:not(.group, .detail):hover { background: var(--panel); }
 tbody tr th[scope="row"] { padding-top: 6px; padding-bottom: 6px; }
 td { height: 42px; padding: 0; }
 td button { display: flex; gap: 10px; align-items: center; width: 100%; height: 100%; min-height: 42px; padding: 0 12px; }
@@ -112,15 +116,15 @@ i { flex: none; width: 12px; height: 12px; border: 2px solid currentColor; borde
 .pick { margin-top: 28px; }
 .pick label { display: block; margin-bottom: 8px; font-weight: 600; }
 .box { display: flex; flex-wrap: wrap; gap: 8px 12px; }
-.box input { flex: 1; min-width: 200px; height: 42px; padding: 0 12px; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--link); border-radius: 3px; }
+.box input { flex: 1; min-width: 200px; height: 42px; padding: 0 12px; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--edge); border-radius: 3px; }
 .box input::placeholder { color: var(--quiet); opacity: 1; }
 .box input[aria-invalid] { border: 2px solid var(--text); padding: 0 11px; }
 .go:disabled { color: #fff; background: var(--quiet); }
 .hint { margin-top: 8px; }
 .wrong { margin-top: 8px; font-weight: 500; }
-.project { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; width: 100%; padding: 13px 0; border-top: 1px solid var(--line); }
+.project { transition: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; width: 100%; padding: 13px 0; border-top: 1px solid var(--line); }
 .project:last-child { border-bottom: 1px solid var(--line); }
-.project:hover:enabled { background: var(--panel); }
+.project:active:enabled { background: var(--line); }
 .project .name { font-weight: 500; overflow-wrap: anywhere; }
 .project .who, .project code { color: var(--quiet); }
 .project code { grid-column: 1 / -1; }
@@ -129,6 +133,17 @@ h1:focus { outline: none; }
 .foot { margin-top: 40px; }
 .foot a { color: var(--quiet); }
 
+/* Only for a real pointer. A tap would leave these stuck on. Lists answer at once, with no fade. */
+@media (hover: hover) and (pointer: fine) {
+  nav button:hover { border-color: var(--link); }
+  .link:hover:not(:disabled) { text-decoration-color: currentColor; }
+  h1 button:hover { background: var(--red-back); }
+  .go:hover:enabled:not(:active) { background: #263858; }
+  summary:hover:not(:active), .project:hover:enabled:not(:active), tbody tr:not(.group, .detail):hover { background: var(--panel); }
+}
+@media (pointer: coarse) {
+  header button::before, .link::before { height: 44px; min-width: 44px; }
+}
 @media (max-width: 560px) {
   .page { padding: 16px; }
   header b { flex: 1; }
