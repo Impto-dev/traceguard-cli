@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
+import type { App } from './app.ts'
 import type { Report } from './model.ts'
 
 export const TOKEN_HEADER = 'x-traceguard-token'
@@ -14,6 +15,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/access.js': ['access.js', 'text/javascript; charset=utf-8'],
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
+  '/start.js': ['start.js', 'text/javascript; charset=utf-8'],
   '/view.js': ['view.js', 'text/javascript; charset=utf-8'],
   '/fonts/public-sans-latin-400-normal.woff2': ['fonts/public-sans-latin-400-normal.woff2', 'font/woff2'],
   '/fonts/public-sans-latin-500-normal.woff2': ['fonts/public-sans-latin-500-normal.woff2', 'font/woff2'],
@@ -39,24 +41,34 @@ export interface Dashboard {
   close(): Promise<void>
 }
 
-export async function startServer({ report, rescan }: { report: Report; rescan: () => Report }): Promise<Dashboard> {
-  let current = report
+/** The command line version has one report. The double-click version picks projects on the page. */
+export type Serving = { report: Report; rescan: () => Report; app?: undefined } | { app: App }
+
+/** Reads a page file. The packaged version keeps them inside itself. */
+export type Asset = (name: string) => Buffer
+
+const fromDisk: Asset = (name) => readFileSync(fileURLToPath(new URL(`./dashboard/${name}`, import.meta.url)))
+/** Far more than a folder path needs. */
+const MAX_BODY = 64 * 1024
+
+export async function startServer(serving: Serving, asset: Asset = fromDisk): Promise<Dashboard> {
+  let current = serving.app ? null : serving.report
   const token = randomBytes(32).toString('base64url')
-  const folder = new URL('./dashboard/', import.meta.url)
   let host = ''
 
   const server = createServer((req, res) => {
     const send = (status: number, type: string, body: string | Buffer) => res.writeHead(status, { ...HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) }).end(req.method === 'HEAD' ? undefined : body)
     const json = (status: number, value: unknown) => send(status, 'application/json; charset=utf-8', JSON.stringify(value))
+    // Error messages could quote a file, so they stay out of the answer.
+    const failed = () => json(500, { error: 'The scan failed.' })
     try {
-      respond(req, res, send, json)
+      respond(req, res, send, json, failed)
     } catch {
-      // Error messages could quote a file, so they stay out of the answer.
-      json(500, { error: 'The scan failed.' })
+      failed()
     }
   })
 
-  function respond(req: IncomingMessage, _res: ServerResponse, send: (s: number, t: string, b: string | Buffer) => void, json: (s: number, v: unknown) => void): void {
+  function respond(req: IncomingMessage, res: ServerResponse, send: (s: number, t: string, b: string | Buffer) => void, json: (s: number, v: unknown) => void, failed: () => void): void {
     // A page on another site can make the browser call this address. The Host and Origin give it away.
     if (req.headers.host !== host) return json(403, { error: 'Wrong host.' })
     if (req.headers.origin !== undefined && req.headers.origin !== `http://${host}`) return json(403, { error: 'Wrong origin.' })
@@ -68,12 +80,44 @@ export async function startServer({ report, rescan }: { report: Report; rescan: 
       const file = Object.hasOwn(FILES, path) ? FILES[path] : undefined
       if (!file) return json(404, { error: 'Not found.' })
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, { error: 'Not allowed.' })
-      return send(200, file[1], readFileSync(fileURLToPath(new URL(file[0], folder))))
+      const body = asset(file[0])
+      // Tells the page which version it is, before any of its code runs.
+      return send(200, file[1], serving.app && path === '/' ? body.toString('utf8').replace('<html ', '<html data-app ') : body)
     }
     if (!sameToken(req.headers[TOKEN_HEADER], token)) return json(401, { error: 'Wrong or missing token.' })
+    if (serving.app) {
+      const { app } = serving
+      const answer = (body: string) => {
+        const a = app.respond(`${req.method} ${path}`, body)
+        if (a) json(a.status, a.value)
+        else json(404, { error: 'Not found.' })
+      }
+      if (req.method !== 'POST') return answer('')
+      // Browsers always say where a POST comes from.
+      if (req.headers.origin === undefined) return json(403, { error: 'Wrong origin.' })
+      const parts: Buffer[] = []
+      let size = 0
+      req.on('data', (part: Buffer) => {
+        size += part.length
+        if (size <= MAX_BODY) parts.push(part)
+        else if (!res.headersSent) {
+          res.setHeader('Connection', 'close')
+          json(413, { error: 'That is too long.' })
+        }
+      })
+      req.on('end', () => {
+        if (res.headersSent) return
+        try {
+          answer(Buffer.concat(parts).toString('utf8'))
+        } catch {
+          failed()
+        }
+      })
+      return
+    }
     if (path === '/api/report' && req.method === 'GET') return json(200, current)
     if (path === '/api/alive' && req.method === 'GET') return json(200, { ok: true })
-    if (path === '/api/scan' && req.method === 'POST') return json(200, (current = rescan()))
+    if (path === '/api/scan' && req.method === 'POST') return json(200, (current = serving.rescan()))
     json(404, { error: 'Not found.' })
   }
 

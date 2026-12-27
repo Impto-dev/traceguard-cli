@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Page } from 'playwright-core'
-import { closeAll, launch, open } from './browser.ts'
+import { closeAll, faint, launch, open, sideways } from './browser.ts'
 import { leaked, leakSamples } from './leaks.ts'
 import { HOME, PROJECT, samples, type Sample } from './samples.ts'
 
@@ -17,31 +17,6 @@ after(async () => {
 const both: Sample = { files: { ...samples.claudeRisky.files, ...samples.codexMerged.files } }
 const text = (page: Page) => page.innerText('body')
 
-/** Text whose contrast with what is behind it is below 4.5 to 1. */
-const faint = (page: Page) =>
-  page.evaluate(() => {
-    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number)
-    const light = (c: number[]) => {
-      const [r, g, b] = c.slice(0, 3).map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    const out: string[] = []
-    for (const e of document.querySelectorAll<HTMLElement>('body *')) {
-      if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) || !e.checkVisibility() || e.closest('.unseen')) continue
-      let back = [255, 255, 255]
-      for (let at: HTMLElement | null = e; at; at = at.parentElement) {
-        const c = rgb(getComputedStyle(at).backgroundColor)
-        if (c.length === 3 || c[3]! > 0) {
-          back = c
-          break
-        }
-      }
-      const [a, b] = [light(rgb(getComputedStyle(e).color)), light(back)].sort((x, y) => y - x) as [number, number]
-      if ((a + 0.05) / (b + 0.05) < 4.5) out.push(`${e.tagName} ${e.textContent!.slice(0, 30)}`)
-    }
-    return out
-  })
-const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
 const openAll = (page: Page) => page.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)))
 
 describe('Report', { concurrency: 4 }, () => {

@@ -1,6 +1,7 @@
 import type { AgentId, Finding, Fix, Report, Source } from '../model.ts'
 import { drawAccess } from './access.ts'
 import { el, get, type Child } from './dom.ts'
+import { drawStart, header, type Listed, type Pick } from './start.ts'
 import { byPlace, copyText, GUESS, joinWords, place, reportView } from './view.ts'
 
 // --- Session token: taken from the address bar, then removed from it ---
@@ -8,6 +9,13 @@ const KEY = 'traceguard-token'
 const token = location.hash.slice(1) || sessionStorage.getItem(KEY) || ''
 if (location.hash) history.replaceState(null, '', location.pathname)
 sessionStorage.setItem(KEY, token)
+
+// --- The two versions: started from a terminal, or by double-clicking ---
+const inApp = document.documentElement.hasAttribute('data-app')
+const WORDS = inApp
+  ? { stopped: 'TraceGuard has stopped. Open it again to carry on.', old: 'This page is from an earlier run. Open TraceGuard again.', failed: 'The scan failed. Your files were not changed. Try again, or pick another project.', noKey: 'Open TraceGuard again.' }
+  : { stopped: 'TraceGuard has stopped. Run the scan again in your terminal.', old: 'This link is out of date. Open the newest one from your terminal.', failed: 'The scan failed. Try again, or run it again in your terminal.', noKey: 'Open the link from your terminal.' }
+const PROJECT = 'traceguard-project'
 
 let report: Report | null = null
 let tab: 'report' | 'access' = 'report'
@@ -17,15 +25,15 @@ let stopped = false
 const say = (text: string) => (get('spoken').textContent = text)
 const agentName = (id: AgentId) => report!.agents.find((a) => a.id === id)!.name as string
 
-async function call(path: string, method = 'GET'): Promise<Response> {
-  return fetch(path, { method, headers: { 'X-TraceGuard-Token': token }, cache: 'no-store', credentials: 'omit' })
+async function call(path: string, method = 'GET', body?: string): Promise<Response> {
+  return fetch(path, { method, body: body ?? null, headers: { 'X-TraceGuard-Token': token }, cache: 'no-store', credentials: 'omit' })
 }
 
 function notice(text: string | null) {
   get('notice').hidden = text === null
   get('notice').textContent = text
 }
-function stop(text = 'TraceGuard has stopped. Run the scan again in your terminal.') {
+function stop(text = WORDS.stopped) {
   stopped = true
   notice(text)
   ;(get('rescan') as HTMLButtonElement).disabled = true
@@ -38,8 +46,8 @@ async function load(path: string, method: string) {
   button.disabled = true
   try {
     const answer = await call(path, method)
-    if (answer.status === 401) return stop('This link is out of date. Open the newest one from your terminal.')
-    if (!answer.ok) notice('The scan failed. Try again, or run it again in your terminal.')
+    if (answer.status === 401) return stop(WORDS.old)
+    if (!answer.ok) notice(WORDS.failed)
     else {
       report = (await answer.json()) as Report
       notice(null)
@@ -51,9 +59,76 @@ async function load(path: string, method: string) {
     stop()
   } finally {
     button.disabled = stopped
-    const found = report?.agents.filter((a) => a.found).map((a) => a.name as string) ?? []
-    scope.textContent = report ? [report.project as string, joinWords(found)].filter(Boolean).join(', ') : ''
+    showScope()
   }
+}
+function showScope() {
+  const found = report?.agents.filter((a) => a.found).map((a) => a.name as string) ?? []
+  get('scope').textContent = report ? [report.project as string, joinWords(found)].filter(Boolean).join(', ') : ''
+}
+
+// --- Picking a project, in the double-click version only ---
+/** Scans a project and shows it. Returns what went wrong, or null. */
+async function open(what: Pick): Promise<string | null> {
+  const first = report === null
+  const rescan = get('rescan') as HTMLButtonElement
+  get('scope').textContent = 'Reading your settings…'
+  rescan.disabled = true
+  try {
+    const answer = await call('/api/open', 'POST', JSON.stringify(what))
+    if (answer.status === 401) return stop(WORDS.old), null
+    if (answer.status === 400) return ((await answer.json()) as { error: string }).error
+    if (!answer.ok) return WORDS.failed
+    const opened = (await answer.json()) as { id: string; report: Report }
+    sessionStorage.setItem(PROJECT, opened.id)
+    report = opened.report
+    chosen = 0
+    notice(null)
+    header({ report: true, change: true })
+    if (first) tab = 'report'
+    draw()
+    document.title = `${report.project}, TraceGuard`
+    // The button that was pressed is gone, so start reading from the top.
+    if (first) focusTop()
+    say('Scan finished.')
+    return null
+  } catch {
+    stop()
+    return null
+  } finally {
+    rescan.disabled = stopped
+    showScope()
+  }
+}
+const focusTop = () => {
+  const h1 = document.querySelector<HTMLElement>('h1')
+  h1?.setAttribute('tabindex', '-1')
+  h1?.focus()
+  scrollTo(0, 0)
+}
+
+async function start(move: boolean) {
+  report = null
+  sessionStorage.removeItem(PROJECT)
+  document.title = 'TraceGuard'
+  try {
+    const answer = await call('/api/projects')
+    if (answer.status === 401) return stop(WORDS.old)
+    // The page still works with nothing to list.
+    const listed = (answer.ok ? await answer.json() : { platform: '', hidden: 0, unread: ['the settings'], projects: [] }) as Listed
+    notice(null)
+    header({ report: false, change: false })
+    showScope()
+    get('main').replaceChildren(...drawStart(listed, open, say))
+    if (move) focusTop()
+  } catch {
+    stop()
+  }
+}
+/** Scans the open project again, keeping the report in place if that fails. */
+async function again() {
+  const problem = await open({ id: sessionStorage.getItem(PROJECT) ?? '' })
+  if (problem !== null) notice(problem)
 }
 
 // --- Report ---
@@ -178,19 +253,29 @@ for (const name of ['report', 'access'] as const) {
     draw()
   })
 }
-get('rescan').addEventListener('click', () => load('/api/scan', 'POST'))
+get('rescan').addEventListener('click', () => (inApp ? again() : load('/api/scan', 'POST')))
+get('change').addEventListener('click', () => start(true))
 get('main').append(el('h1', { class: 'quiet' }, 'Reading your settings…'))
 
 if (!token) {
-  get('main').replaceChildren(el('h1', {}, 'Open the link from your terminal.'), el('p', { class: 'why' }, 'It holds a key for this session, so nobody else can open the report.'))
+  get('main').replaceChildren(el('h1', {}, WORDS.noKey), el('p', { class: 'why' }, 'It holds a key for this session, so nobody else can open the report.'))
   get('scope').textContent = ''
   ;(get('rescan') as HTMLButtonElement).disabled = true
 } else {
-  await load('/api/report', 'GET')
+  if (!inApp) await load('/api/report', 'GET')
+  else if (!sessionStorage.getItem(PROJECT)) await start(false)
+  else {
+    // Refreshed: show the same project again.
+    const problem = await open({ id: sessionStorage.getItem(PROJECT)! })
+    if (problem !== null) {
+      await start(false)
+      notice(problem)
+    }
+  }
   setInterval(async () => {
     if (stopped) return
     try {
-      if ((await call('/api/alive')).status === 401) stop('This link is out of date. Open the newest one from your terminal.')
+      if ((await call('/api/alive')).status === 401) stop(WORDS.old)
     } catch {
       stop()
     }

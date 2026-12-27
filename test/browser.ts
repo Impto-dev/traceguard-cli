@@ -3,6 +3,7 @@
 /// <reference lib="dom.iterable" />
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core'
+import type { AppBase, makeApp as Make } from '../src/app.ts'
 import type { Report } from '../src/model.ts'
 import { scan } from '../src/scan.ts'
 import type { Dashboard, startServer as Start } from '../src/server.ts'
@@ -11,6 +12,7 @@ import { machine, type Sample } from './samples.ts'
 const built = new URL('../dist/server.js', import.meta.url)
 if (!existsSync(built)) throw new Error('Run npm run build first')
 const { startServer } = (await import(built.href)) as { startServer: typeof Start }
+const { makeApp } = (await import(new URL('../dist/app.js', import.meta.url).href)) as { makeApp: typeof Make }
 
 export async function launch(): Promise<Browser> {
   for (const channel of ['chrome', 'msedge', 'chromium']) {
@@ -38,6 +40,13 @@ export const closeAll = () => Promise.all([...running].map((s) => s.close()))
 export async function open(browser: Browser, sample: Sample, options: BrowserContextOptions = {}, rescan?: () => Report): Promise<Opened> {
   const { context } = machine({ platform: 'linux', ...sample })
   const server = await startServer({ report: scan(context), rescan: rescan ?? (() => scan(context)) })
+  return show(browser, server, options)
+}
+
+/** Opens the double-click version on a made-up computer. */
+export const openApp = async (browser: Browser, base: AppBase, options: BrowserContextOptions = {}) => show(browser, await startServer({ app: makeApp(base) }), options)
+
+async function show(browser: Browser, server: Dashboard, options: BrowserContextOptions): Promise<Opened> {
   running.add(server)
   const trouble: string[] = []
   const view = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...options })
@@ -56,3 +65,29 @@ export async function open(browser: Browser, sample: Sample, options: BrowserCon
   await page.evaluate(() => document.fonts.ready)
   return { page, server, trouble, close: async () => (await view.close(), await server.close()) }
 }
+
+/** Text whose contrast with what is behind it is below 4.5 to 1. */
+export const faint = (page: Page) =>
+  page.evaluate(() => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number)
+    const light = (c: number[]) => {
+      const [r, g, b] = c.slice(0, 3).map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as [number, number, number]
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const out: string[] = []
+    for (const e of document.querySelectorAll<HTMLElement>('body *')) {
+      if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) || !e.checkVisibility() || e.closest('.unseen')) continue
+      let back = [255, 255, 255]
+      for (let at: HTMLElement | null = e; at; at = at.parentElement) {
+        const c = rgb(getComputedStyle(at).backgroundColor)
+        if (c.length === 3 || c[3]! > 0) {
+          back = c
+          break
+        }
+      }
+      const [a, b] = [light(rgb(getComputedStyle(e).color)), light(back)].sort((x, y) => y - x) as [number, number]
+      if ((a + 0.05) / (b + 0.05) < 4.5) out.push(`${e.tagName} ${e.textContent!.slice(0, 30)}`)
+    }
+    return out
+  })
+export const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)

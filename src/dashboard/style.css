@@ -109,11 +109,29 @@ i { flex: none; width: 12px; height: 12px; border: 2px solid currentColor; borde
 .detail h3 { font-size: 15px; font-weight: 600; color: var(--text); }
 .detail p { max-width: 68ch; }
 
+.pick { margin-top: 28px; }
+.pick label { display: block; margin-bottom: 8px; font-weight: 600; }
+.box { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.box input { flex: 1; min-width: 200px; height: 42px; padding: 0 12px; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--link); border-radius: 3px; }
+.box input::placeholder { color: var(--quiet); opacity: 1; }
+.box input[aria-invalid] { border: 2px solid var(--text); padding: 0 11px; }
+.go:disabled { color: #fff; background: var(--quiet); }
+.hint { margin-top: 8px; }
+.wrong { margin-top: 8px; font-weight: 500; }
+.project { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; width: 100%; padding: 13px 0; border-top: 1px solid var(--line); }
+.project:last-child { border-bottom: 1px solid var(--line); }
+.project:hover:enabled { background: var(--panel); }
+.project .name { font-weight: 500; overflow-wrap: anywhere; }
+.project .who, .project code { color: var(--quiet); }
+.project code { grid-column: 1 / -1; }
+h1:focus { outline: none; }
+
 @media (max-width: 560px) {
   .page { padding: 16px; }
   header b { flex: 1; }
   #scope { order: 1; flex-basis: 100%; }
   nav { order: 2; flex-basis: 100%; }
+  .box .go { width: 100%; }
   summary { gap: 12px; }
   thead th:first-child { width: 38%; }
   th { padding: 0 8px; }
