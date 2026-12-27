@@ -33,6 +33,8 @@ It prints a report and opens a dashboard in your browser. Press Ctrl+C to stop.
 | `--no-open` | Prints the report only. The default when output isn't a terminal. |
 | `--json` | Prints only JSON, with a `schemaVersion`. |
 
+To see what changed since an earlier scan, use [`compare`](docs/using.md#see-what-changed).
+
 [Using TraceGuard](docs/using.md) covers the report, the fixes and the JSON.
 
 ## Use it without a terminal

@@ -31,7 +31,7 @@ test('the docs and skill only use commands that exist', async () => {
   for (const page of pages) {
     for (const [line, rest] of read(page).matchAll(/^(?:traceguard-cli|node dist\/cli\.js) (.+)$/gm)) {
       seen++
-      assert.match(rest!, /^(scan|--version)\b/, `${page}: ${line}`)
+      assert.match(rest!, /^(scan|compare|--version)\b/, `${page}: ${line}`)
       for (const [option] of rest!.matchAll(/--[a-z-]+/g)) assert.ok(help.includes(`  ${option} `), `${page}: ${line}`)
     }
   }

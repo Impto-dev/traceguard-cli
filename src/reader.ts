@@ -40,7 +40,8 @@ export class Reader {
     this.#fs = fs
   }
 
-  read(path: string): ReadResult {
+  /** Windows PowerShell saves output as UTF-16, so a saved report may need `utf16`. */
+  read(path: string, utf16 = false): ReadResult {
     try {
       // A project could link its settings file to a private key, so check the real path too.
       const real = this.#fs.realpathSync(path)
@@ -50,7 +51,9 @@ export class Reader {
       const stat = this.#fs.statSync(real)
       if (!stat.isFile()) return { status: 'unreadable', why: own('It is not a normal file.') }
       if (stat.size > MAX_BYTES) return { status: 'unreadable', why: own('It is too big to read.') }
-      return { status: 'ok', text: this.#fs.readFileSync(real).toString('utf8').replace(/^\ufeff/, '') }
+      const bytes = this.#fs.readFileSync(real)
+      const wide = utf16 && bytes[0] === 0xff && bytes[1] === 0xfe
+      return { status: 'ok', text: bytes.toString(wide ? 'utf16le' : 'utf8').replace(/^\ufeff/, '') }
     } catch (error) {
       const code = errorCode(error)
       if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' }

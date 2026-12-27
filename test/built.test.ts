@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -28,12 +28,14 @@ for (const platform of ['linux', 'win32'] as const) {
   for (const { name, sample, secrets } of leakSamples(marker)) {
     test(`${name} on ${platform}: no secret shown, no file changed, nothing started`, () => {
       const m = machine({ ...sample, platform })
+      const saved = join(m.root, 'before.json')
+      writeFileSync(saved, run(m, 'scan', '--json').stdout)
       const before = snapshot(m.root)
       let shown = ''
-      for (const args of [['scan'], ['scan', '--no-open'], ['scan', '--json']]) {
+      for (const args of [['scan'], ['scan', '--no-open'], ['scan', '--json'], ['compare', saved]]) {
         const r = run(m, ...args)
         assert.equal(r.status, 0, r.stderr)
-        assert.ok(r.stdout.length > 500)
+        assert.ok(r.stdout.length > (args[0] === 'compare' ? 200 : 500))
         shown += r.stdout + r.stderr
         // No control characters or disguised text either.
         assert.doesNotMatch(r.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/)
@@ -60,10 +62,31 @@ test('JSON output is only JSON, with a version', () => {
   assert.equal(report.findings.length > 0, true)
 })
 
+test('compare works on what scan --json saved, and only for the same folder', () => {
+  const m = machine({ ...samples.claudeSafe, files: { ...samples.claudeSafe.files, 'home/code/caf\u00e9/.keep': '' } })
+  const other = join(m.context.home, 'code', 'caf\u00e9')
+  const save = (name: string, ...args: string[]) => {
+    const out = run(m, 'scan', '--json', ...args).stdout
+    assert.match(out, /^[\n\x20-\x7e]*$/, 'plain ASCII survives any shell')
+    writeFileSync(join(m.root, name), out)
+    return join(m.root, name)
+  }
+  const before = save('before.json')
+  assert.match(run(m, 'compare', before).stdout, /Nothing changed/)
+  const cafe = save('cafe.json', '--project', other)
+  assert.match(run(m, 'compare', cafe, '--project', other).stdout, /caf\u00e9[\s\S]*Nothing changed/)
+  assert.match(run(m, 'compare', cafe).stderr, /another folder/)
+  const settings = join(m.context.home, '.claude', 'settings.json')
+  writeFileSync(settings, readFileSync(settings, 'utf8').replace('"Bash(git status)"', '"Bash(*)"'))
+  const r = run(m, 'compare', before)
+  assert.equal(r.status, 0)
+  assert.match(r.stdout, /Claude Code can do more than before\./)
+})
+
 test('exit codes and messages', () => {
   const m = machine(samples.claudeRisky)
   assert.equal(run(m, 'scan').status, 0)
-  for (const args of [['scan', '--project', 'missing-folder'], ['scan', '--what'], ['delete'], ['scan', 'extra']]) {
+  for (const args of [['scan', '--project', 'missing-folder'], ['scan', '--what'], ['delete'], ['scan', 'extra'], ['compare'], ['compare', 'extra'], ['compare', 'extra', 'what'], ['compare', 'extra', '--json']]) {
     const r = run(m, ...args)
     assert.equal(r.status, 1, args.join(' '))
     assert.equal(r.stdout, '')

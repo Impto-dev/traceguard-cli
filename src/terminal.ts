@@ -23,9 +23,10 @@ const NAMES: Record<string, string> = {
   'network:read:Web search': 'Web search',
 }
 const VERBS: Record<Grant['kind'], string> = { file: 'Read', secret: 'Read', command: 'Run', network: 'Reach', mcp: 'MCP server' }
-const nameOf = (g: Grant) => NAMES[`${g.kind}:${g.action}:${g.target}`] ?? `${g.action === 'write' ? 'Edit' : VERBS[g.kind]} ${g.target}`
+export const nameOf = (g: Grant) => NAMES[`${g.kind}:${g.action}:${g.target}`] ?? `${g.action === 'write' ? 'Edit' : VERBS[g.kind]} ${g.target}`
 
-export function textReport(report: Report, { colour, width }: TextOptions): string {
+/** Collects lines of text. All of it is cleaned here, whatever it comes from. */
+export function writer({ colour, width }: TextOptions) {
   const out: string[] = []
   const max = Math.max(30, Math.min(width, 100))
   const paint = (code: string) => (text: string) => (colour ? `\u001b[${code}m${text}\u001b[0m` : text)
@@ -39,6 +40,11 @@ export function textReport(report: Report, { colour, width }: TextOptions): stri
     for (const line of wrap(visible(text), max - indent)) out.push(line === '' ? '' : pad + style(line))
     if (text === '') out.push('')
   }
+  return { out, say, bold, red, green, dim }
+}
+
+export function textReport(report: Report, options: TextOptions): string {
+  const { out, say, bold, red, green, dim } = writer(options)
   const found = report.agents.filter((a) => a.found)
 
   say('TraceGuard', 0, bold)

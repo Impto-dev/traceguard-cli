@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import { parseArgs } from 'node:util'
+import { compare, compareText, readSaved } from './changes.ts'
 import type { ScanContext } from './context.ts'
 import type { Report } from './model.ts'
 import { Reader } from './reader.ts'
@@ -27,6 +28,10 @@ const HELP = `traceguard-cli ${VERSION}
 Shows what your AI coding agents can access. Read-only and local.
 
 Usage: traceguard-cli scan [options]
+       traceguard-cli compare <saved report> [--project <path>]
+
+  scan              Show what your agents can access now.
+  compare           Show what changed since a report you saved with scan --json.
 
   --no-open         Print the report only. The default when output isn't a terminal.
   --json            Print only JSON.
@@ -51,8 +56,13 @@ export async function main(world: World): Promise<number> {
   const { values, positionals } = parsed
   if (values.version) return world.out(`${VERSION}\n`), 0
   if (values.help || (positionals.length === 0 && world.args.length === 0)) return world.out(HELP), 0
-  if (positionals.length !== 1 || positionals[0] !== 'scan') {
-    world.err('The only command is scan. Try: traceguard-cli scan\n')
+  const [command, file, ...extra] = positionals
+  if ((command !== 'scan' && command !== 'compare') || extra.length > 0 || (command === 'scan' && file !== undefined)) {
+    world.err('The commands are scan and compare. Try: traceguard-cli --help\n')
+    return 1
+  }
+  if (command === 'compare' && (file === undefined || values.json || values['no-open'])) {
+    world.err('Compare needs one saved report, and its only option is --project. Try: traceguard-cli compare before.json\n')
     return 1
   }
 
@@ -65,12 +75,25 @@ export async function main(world: World): Promise<number> {
   const { CLAUDE_CONFIG_DIR, CODEX_HOME, APPDATA } = world.env
   const context: ScanContext = { home: world.home, project, platform: world.platform, env: { CLAUDE_CONFIG_DIR, CODEX_HOME, APPDATA }, system: world.system, reader }
   const run = () => scan(context)
-  const report = run()
-  if (values.json) {
-    world.out(`${JSON.stringify(report, null, 2)}\n`)
+  const look = { colour: world.terminal && !world.env.NO_COLOR, width: world.width }
+  if (command === 'compare') {
+    const saved = readSaved(reader, path.resolve(world.cwd, file!))
+    if (typeof saved === 'string') return world.err(`${saved}\n`), 1
+    const now = run()
+    if (saved.project !== now.project) {
+      world.err('That report is about another folder. Use --project to choose the folder it came from.\n')
+      return 1
+    }
+    world.out(compareText(compare(saved, now), look))
     return 0
   }
-  world.out(textReport(report, { colour: world.terminal && !world.env.NO_COLOR, width: world.width }))
+  const report = run()
+  if (values.json) {
+    // Plain ASCII, because Windows PowerShell garbles other letters when it saves the output.
+    world.out(`${JSON.stringify(report, null, 2).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`)
+    return 0
+  }
+  world.out(textReport(report, look))
   if (world.terminal && !values['no-open']) await world.dashboard(report, run)
   return 0
 }

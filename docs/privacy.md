@@ -14,7 +14,7 @@ If the project is part of a larger repository, it also checks the folders above 
 
 - **Open secret files.** For `.env` files, private keys, cloud credentials and Codex's `auth.json`, it only checks that they exist.
 - **Show a secret.** It hides values as soon as it reads a settings file, and shows only the type, file and line.
-- **Change anything.** A scan writes no files.
+- **Change anything.** It writes no files. A report is saved only if you save it yourself.
 - **Run what it finds.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
 
 The double-click version first reads only the project paths in `~/.claude.json` and Codex's `config.toml`, to list your projects. It scans one only after you pick it. It won't open a folder on another computer, because even looking would contact that computer.
@@ -25,4 +25,4 @@ It answers only this computer, on a random port, with a new key each time. It re
 
 ## Sharing a report
 
-Secrets are hidden, but a report still shows file paths, server names and permission rules. Look through it before you share it. If you use the [agent skill](skill.md), the company that runs your AI sees the report too.
+Secrets are hidden, but a report still shows file paths, server names and permission rules. Look through it before you share it. That includes a report you saved to [see what changed](using.md#see-what-changed). If you use the [agent skill](skill.md), the company that runs your AI sees the report too.

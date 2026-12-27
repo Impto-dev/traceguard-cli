@@ -53,6 +53,26 @@ The report in your terminal starts with the risks too. If anything isn't clear, 
 
 TraceGuard never edits your files. Copy the fix, change the file yourself, then choose **Scan again**. Some fixes touch the same lines, so make one at a time.
 
+## See what changed
+
+First save a report. Keep it outside the project, so it isn't shared by accident:
+
+```sh
+traceguard-cli scan --json --project path/to/your/project > before.json
+```
+
+Later, compare it with your settings now:
+
+```sh
+traceguard-cli compare before.json --project path/to/your/project
+```
+
+It lists new risks, then what each agent can do more or less than before. `+` marks a setting that is new and `-` marks one that is gone. If either report says "Can't tell", so does the comparison.
+
+- Update TraceGuard first and save a new report, because versions can read the same setting differently.
+- It can't see changes inside a hidden value.
+- TraceGuard never saves a report by itself. The exit code is 0 even when access grew.
+
 ## Use the JSON
 
 ```sh
