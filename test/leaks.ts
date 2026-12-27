@@ -43,7 +43,7 @@ export function leakSamples(marker: string): { name: string; sample: Sample; sec
     [`${PROJECT}/.claude/settings.json`]: json({ permissions: { defaultMode: s('mode', 'ghp_4o1p0k4d4h6y4x0k4k5w4b0g') }, statusLine: { type: 'command', command: s('status line', 'barlinehiddenword') }, hooks: { Stop: [{ hooks: [{ type: 'command', command: trapLine }] }] } }),
     [`${PROJECT}/.mcp.json`]: json({
       mcpServers: {
-        env: { command: 'npx', args: ['-y', 'env-mcp', '--token', s('arg after flag', 'argafterflagvalue'), `--key=${s('arg with equals', 'argwithequals')}`, s('bare arg', 'barepositionalarg')], env: { DB_PASSWORD: s('server env', 'serverenvpassword'), OTHER: s('plain server env', 'plainserverenv') } },
+        env: { command: 'npx', args: ['-y', 'env-mcp', '--token', s('arg after flag', 'argafterflagvalue'), `--key=${s('arg with equals', 'argwithequals')}`, s('bare arg', 'barepositionalarg')], env: { DB_PASSWORD: s('server env', 'serverenvpassword'), OTHER: s('plain server env', 'plainserverenv'), PIPE_DIRECTORY: `/tmp/${s('ID in a path', '7c1e9a40-52bd-4f36-8e0a-d94b6f2c1a75')}` } },
         http: { type: 'http', url: `https://user:${s('url password', 'urlpasswordvalue')}@mcp.example.com/p/${s('url path', 'ghp_5x6v3k2s0h3o4g0m4r3w2k9o')}?api_key=${s('url query', 'urlqueryvalue')}#${s('url hash', 'urlhashvalue')}`, headers: { Authorization: `Bearer ${s('header', 'headertokenvalue')}`, 'X-Team': s('plain header', 'plainheadervalue') } },
         [s('server name', 'ghp_5j8m2m5v1t5r5u8q5s3l2d8y')]: { url: 'https://n.example.com' },
         whole: { command: `npx whole-mcp --secret ${s('command string', 'commandstringsecret')}` },
@@ -71,7 +71,7 @@ SECRET = "${s('shell env', 'shellenvsecret')}"
 [mcp_servers.a]
 command = "npx"
 args = ["-y", "a-mcp", "--password", "${s('toml arg', 'tomlargpassword')}"]
-env = { TOKEN = "${s('toml env', 'tomlenvtoken')}", PLAIN = "${s('toml plain env', 'tomlplainenv')}" }
+env = { TOKEN = "${s('toml env', 'tomlenvtoken')}", PLAIN = "${s('toml plain env', 'tomlplainenv')}", PIPE_DIRECTORY = '\\\\.\\pipe\\${s('toml pipe name', 'e2b8d6f1-0c47-4a9e-b35d-68f1a7c90e24')}' }
 [mcp_servers.b]
 url = "https://b.example.com/?token=${s('toml url', 'tomlurltoken')}"
 http_headers = { Authorization = "Bearer ${s('toml header', 'tomlheadertoken')}" }

@@ -92,6 +92,28 @@ test('written-out secrets are told apart from references and placeholders', () =
   assert.equal(isReference('Bearer ${A}'), true)
 })
 
+test('paths, pipe names and plain IDs under ordinary names are not secrets', () => {
+  const id = '1f0c2f5e-7a2b-4c57-9d0e-3b1a7c5d9e42'
+  const hash = '9f86d081884c7d659a2feaa0c55ad015'
+  for (const value of [
+    `C:\\Users\\alice\\AppData\\Local\\Temp\\agent\\${id}`, `/tmp/agent/${id}/sock`, `/var/run/${hash}.sock`, `~/cache/${hash}`,
+    `\\\\.\\pipe\\agent-${id}`, `\\\\.\\pipe\\${hash}`, `./build/${hash}`, `file:///tmp/${id}`, id, id.toUpperCase(), `{${id}}`, hash, `agent-${id}`, `sha256:${hash}${hash}`,
+    '/opt/sk-learn-examples/data',
+  ]) {
+    for (const name of ['NATIVE_PIPE_DIRECTORY', 'WORK_DIR', 'SESSION_FOLDER', 'INSTANCE_ID', 'BUILD_HASH', 'X-Request-Id', '']) assert.equal(secretType(name, value), null, `${name} ${value}`)
+    // Under a name that says so, anything counts.
+    for (const name of ['TOKEN', 'GITHUB_TOKEN', 'API_KEY', 'CLIENT_SECRET', 'Authorization', 'DB_PASSWORD']) assert.ok(secretType(name, value), `${name} ${value}`)
+    // It stays hidden wherever text is shown.
+    if (/[0-9a-f]{32}|-[0-9a-f]{12}/i.test(value)) assert.equal(safeText(value), HIDDEN)
+  }
+  // Real token shapes count under any name, inside a path or an address too.
+  for (const value of ['ghp_abcdefghij0123456789', 'sk-ant-abcdefgh12345678', 'AKIAIOSFODNN7EXAMPLE', 'xoxb-123456-abcdef', 'eyJhbGciOi.eyJzdWIiOi', 'Bearer abc123', '-----BEGIN PRIVATE KEY-----', '/srv/ghp_abcdefghij0123456789/x', 'https://bob:hunter2@example.com']) {
+    assert.ok(secretType('WORK_DIR', value), value)
+  }
+  assert.equal(safeUrl(`https://mcp.example.com/${id}/mcp`).secret, null)
+  assert.equal(safeUrl(`https://mcp.example.com/?token=${id}`).secret, 'token')
+})
+
 test('strips control, bidirectional and invisible characters', () => {
   assert.equal(clean('a\u001b[31mb\u0007\u202ec\u200bd\r\ne\u{e0041}'), 'a[31mbcde')
   assert.equal(safeText('/home/x/\u001b]0;owned'), '/home/x/]0;owned')

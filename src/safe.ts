@@ -37,6 +37,10 @@ const TOKEN_SHAPES = [
   /\bpypi-[\w-]{8,}/,
   /\bSG\.[\w-]{6,}/,
   /-----BEGIN/,
+]
+
+/** Long IDs. They could be secrets, so they stay hidden, but on their own they prove nothing. */
+const ID_SHAPES = [
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
   /\b[0-9a-f]{32,}\b/i,
 ]
@@ -79,7 +83,14 @@ function looksRandom(text: string): boolean {
 }
 
 /** Checks for the shape of a token only, not for syntax such as name=value. */
-const looksLikeToken = (text: string) => TOKEN_SHAPES.some((r) => r.test(text)) || looksRandom(text)
+const looksLikeToken = (text: string) => TOKEN_SHAPES.some((r) => r.test(text)) || ID_SHAPES.some((r) => r.test(text)) || looksRandom(text)
+
+/** Sure enough to report. Ordinary words such as "sk-learn-examples" have no digits, and real tokens nearly always do. */
+const isToken = (text: string) =>
+  TOKEN_SHAPES.some((r) => {
+    const found = r.exec(text)?.[0]
+    return found !== undefined && (/\d/.test(found) || /^(AKIA|ASIA|AIza|ya29|eyJ|SG\.|---)/.test(found))
+  })
 
 export function looksSecret(text: string): boolean {
   const t = text.replace(INVISIBLE, '')
@@ -131,7 +142,7 @@ export function secretType(name: string, value: string): SecretType | null {
   if (v === '' || isReference(v) || PLACEHOLDER.test(v) || TRIVIAL.test(v)) return null
   if (/:\/\/[^/\s@]*:[^/\s@]+@/.test(v)) return 'connection string'
   const named = SECRET_NAME.test(name)
-  if (!named && !TOKEN_SHAPES.some((r) => r.test(v)) && !/^bearer\s/i.test(v)) return null
+  if (!named && !isToken(v) && !/^bearer\s/i.test(v)) return null
   if (/pass|pwd/i.test(name)) return 'password'
   if (/api[-_]?key|[-_]key$|^key$/i.test(name)) return 'API key'
   if (/secret|credential|cookie/i.test(name)) return 'secret'
@@ -154,7 +165,7 @@ export function safeUrl(raw: string): SafeUrl {
   let secret: SecretType | null = null
   if (url.password !== '' && !isReference(decode(url.password))) secret = 'password'
   for (const [name, value] of url.searchParams) secret ??= secretType(name, value)
-  if (TOKEN_SHAPES.some((r) => r.test(url.pathname))) secret ??= 'token'
+  if (isToken(url.pathname)) secret ??= 'token'
   const host = `${url.protocol}//${url.host}`
   return { host: looksSecret(host) ? own(`${clean(url.protocol)}//(hidden)`) : own(clean(host)), secret }
 }
