@@ -48,6 +48,7 @@ Keep dependencies few, and explain any new one in your pull request. Use short, 
 | `src/rules.ts` | The eight risk rules |
 | `src/safe.ts`, `src/reader.ts` | Hiding secrets and reading files |
 | `src/server.ts`, `src/dashboard` | The local dashboard |
+| `src/app.ts`, `src/lifetime.ts`, `scripts/build-app.mjs` | The version you open with a double-click |
 | `test/samples.ts` | The made-up computers used by the tests |
 | `docs`, `skills` | The documentation and the audit skill |
 

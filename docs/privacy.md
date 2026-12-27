@@ -16,6 +16,8 @@ If the project is part of a larger repository, it also checks the folders above 
 - **Change anything.** A scan writes no files.
 - **Run what it finds.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
 
+The double-click version first reads only the project paths in `~/.claude.json` and Codex's `config.toml`, to list your projects. It scans one only after you pick it. It won't open a folder on another computer, because even looking would contact that computer.
+
 ## The dashboard
 
 It answers only this computer, on a random port, with a new key each time. It refuses requests from other websites and loads nothing from the internet.

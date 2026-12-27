@@ -35,6 +35,15 @@ It prints a report and opens a dashboard in your browser. Press Ctrl+C to stop.
 
 [Using TraceGuard](docs/using.md) covers the report, the fixes and the JSON.
 
+## Use it without a terminal
+
+There is also a version you open with a double-click: pick a project and see the same report. It needs no Node, npm or commands. There is no public download yet, so for now you have to [build it](docs/app.md#build-it).
+
+- **It isn't signed.** Windows says "Windows protected your PC", and macOS says it can't check the app. Smart App Control on Windows may block it completely. Don't turn off your computer's security to run it.
+- **Only Windows was tried on a real computer.** The macOS and Linux versions are new and untested by hand.
+
+[More about this version](docs/app.md)
+
 ## Ask your agent
 
 The [audit skill](docs/skill.md) lets you ask Claude Code or Codex "what can my agents access?". It asks before scanning, then explains the risks in plain words. The company that runs your AI will see the report, with secret values hidden.
@@ -85,4 +94,4 @@ Pull requests are welcome, from small wording fixes to support for another agent
 
 ## Licence
 
-[Apache 2.0](LICENSE). The bundled Public Sans font has its own licence, included with it.
+[Apache 2.0](LICENSE). The bundled Public Sans font has its own licence, included with it. The double-click version also contains Node and two packages, and shows all their licences.

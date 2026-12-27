@@ -1,0 +1,57 @@
+# Use it without a terminal
+
+This version is one file. Double-click it, pick a project and see the same report as the command line version. You don't need Node, npm or any commands.
+
+**There is no public download yet.** For now you have to [build it yourself](#build-it), or get it from someone you trust who did.
+
+![The start screen, with made-up projects](start.png)
+
+## Open it
+
+| System | File | How to open it |
+|---|---|---|
+| Windows | `TraceGuard.exe` | Double-click it |
+| macOS, Apple chip | `TraceGuard-mac.zip` | Unpack it, then double-click TraceGuard |
+| Linux, 64-bit Intel or AMD | `TraceGuard-linux.tar.gz` | Unpack it, then run TraceGuard. Some file managers won't start programs with a double-click. |
+
+It opens in your usual browser. Nothing is installed.
+
+**Only Windows has been tried on a real computer.** There is no version for Macs with an Intel chip, or for ARM versions of Windows and Linux.
+
+## The warning you will see
+
+The files aren't signed, because signing costs money. Your computer can't tell who made them, so it warns you.
+
+- **Windows** says "Windows protected your PC". If you trust where the file came from, choose **More info**, then **Run anyway**. If Smart App Control is on, Windows may block the file, and there is no way to allow just this one.
+- **macOS** says Apple can't check the app for malicious software. If you trust where it came from, open System Settings, then Privacy & Security, and choose **Open Anyway**.
+
+Don't turn off your computer's security to run TraceGuard. If it is blocked, use the [command line version](using.md) instead.
+
+## Pick a project
+
+The start screen lists the projects that Claude Code and Codex already know. Type to find one, or paste the path of any folder on this computer. TraceGuard scans a project only after you pick it. **Change project** takes you back.
+
+A project isn't listed if its path looks like it holds a secret. You can still paste its path.
+
+## Stop it
+
+Choose **Quit**, or close its last tab. It stops a few seconds later. Refreshing the page or leaving the tab in the background doesn't stop it.
+
+If the browser crashes or puts the tab to sleep and you then close it, TraceGuard can't tell. It then stops by itself after 8 hours. Opening it twice starts two copies, and each stops with its own tabs.
+
+## Build it
+
+You need Node 22 or later.
+
+```sh
+git clone https://github.com/Impto-dev/traceguard-cli
+cd traceguard-cli
+npm ci
+npm run build:app
+```
+
+The file is in the `release` folder. The build downloads one fixed version of Node from nodejs.org and checks its fingerprint. That is the only part that uses the internet: the finished file never does.
+
+## What is inside
+
+A copy of Node, TraceGuard, its page and font, and two small packages that read settings files. The **Licences** link on the start screen shows all their licences.
