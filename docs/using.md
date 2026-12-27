@@ -47,6 +47,8 @@ The exit code is 0 when the scan finishes, even if it finds something, and 1 whe
 
 Red marks access that is part of a risk. Select any answer to see the settings behind it.
 
+The report in your terminal starts with the risks too. If anything isn't clear, **Can't tell** lists it under the reason.
+
 ## Use a fix
 
 TraceGuard never edits your files. Copy the fix, change the file yourself, then choose **Scan again**. Some fixes touch the same lines, so make one at a time.
