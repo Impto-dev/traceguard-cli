@@ -15,6 +15,9 @@ export const own = (text: string): Safe => text as Safe
 const INVISIBLE =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\ufff9-\ufffb]|[\u{e0000}-\u{e0fff}]/gu
 
+/** Removes anything that could move the cursor, change colours or hide text. */
+export const visible = (text: string) => text.replace(INVISIBLE, '')
+
 export function clean(text: string): string {
   const out = text.replace(INVISIBLE, '')
   return out.length > 300 ? `${out.slice(0, 299)}…` : out

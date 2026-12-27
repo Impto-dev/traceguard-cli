@@ -243,7 +243,7 @@ export const codex: Adapter = {
     const shell: Verdict = free ?? (box.kind === 'unknown' ? unsure(box.why, box.sources) : strict ? strictly(box.sources) : { decision: 'allow', sources: box.sources, confidence: box.guessed ? 'guessed' : 'known', sandboxed: box.kind === 'box', reason: box.kind === 'none' ? 'There is no sandbox, and commands run without asking.' : 'Commands run without asking inside the sandbox.' })
     add('command', 'run', own('Any shell command'), shell)
     for (const rule of files.rules) {
-      const target = rule.pattern ? own(`${rule.text} *`) : rule.text
+      const target = own(rule.pattern ? `${rule.text} *` : `(hidden command: ${rule.source.file}, line ${rule.source.line})`)
       const over = stricter(rule)
       const worst = over.find((r) => r.decision === 'forbidden') ?? (rule.decision === 'allow' ? over[0] : undefined) ?? rule
       const sources = unique([worst.source, ...over.map((r) => r.source), rule.source])

@@ -20,9 +20,9 @@ export function makeHeadline(agents: AgentSummary[], findings: Finding[], phrase
   say('run any command', rule(2))
   if (parts.length > 0) say('change files outside this project', rule(8))
   if (parts.length > 0) {
-    const why = rule(1) ? 'Together, these are enough to leak a key. Pick one to fix.'
-      : rule(2) ? 'One bad instruction could change or delete your files. Pick one to fix.'
-      : 'This may be what you want. Pick one to see how to limit it.'
+    const why = rule(1) ? 'Together, these are enough to leak a key.'
+      : rule(2) ? 'One bad instruction could change or delete your files.'
+      : 'This may be what you want.'
     return { agent: agent.id, before: own(`${agent.name} can `), phrases: parts, after: own(' without asking you.'), why: own(why) }
   }
   const only = rule(3) ?? rule(4) ?? rule(8) ?? rule(6) ?? rule(5)!

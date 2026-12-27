@@ -35,6 +35,9 @@ export const claude: Adapter = {
     const rules: RuleSet = { allow: using.filter((s) => s.active).flatMap((s) => s.rules.allow), ask: using.flatMap((s) => s.rules.ask), deny: using.flatMap((s) => s.rules.deny) }
     for (const s of using) {
       for (const list of ['allow', 'ask', 'deny'] as const) {
+        for (const e of s.rules[list].filter((r) => r.hidden && r.tool !== 'Bash' && r.tool !== 'PowerShell')) {
+          files.problems.push({ agent: AGENT, file: s.file, line: e.source.line, why: own('This rule looks like it holds a secret, so it is hidden. TraceGuard left it out.') })
+        }
         for (const e of s.rules[list].filter(isIgnoredPathRule)) {
           files.problems.push({ agent: AGENT, file: s.file, line: e.source.line, why: own(`Claude Code ignores ${e.text}. Path rules only work for Read(...) and Edit(...).`) })
         }
@@ -214,7 +217,8 @@ export const claude: Adapter = {
       for (const list of ['deny', 'ask', 'allow'] as const) {
         for (const e of rules[list]) {
           if (e.tool !== tool || e.spec === null || /^:?\*+$/.test(e.spec) || /^(run_in_background|dangerouslyDisableSandbox|command)\s*:/.test(e.spec)) continue
-          const text = e.hidden ? '(hidden command)' : commandText(e.spec)
+          // Each hidden command keeps its own row, so none goes missing.
+          const text = e.hidden ? `(hidden command: ${e.source.file}, line ${e.source.line})` : commandText(e.spec)
           const verdict = e.hidden
             ? decide(list === 'deny' ? [e] : [], list === 'ask' ? [e] : [], list === 'allow' ? [e] : [], () => base('command'), 'A rule allows it.')
             : decide(commandRules(rules, 'deny', tool, text), commandRules(rules, 'ask', tool, text), commandRules(rules, 'allow', tool, text), () => base('command'), 'A rule allows this command.')

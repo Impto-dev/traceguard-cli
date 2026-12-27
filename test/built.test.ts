@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { leaked, leakSamples } from './leaks.ts'
+import { machine, samples, type Machine } from './samples.ts'
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
+const marker = join(mkdtempSync(join(tmpdir(), 'traceguard-marker-')), 'started')
+assert.ok(existsSync(join(repo, 'dist', 'main.js')), 'Run npm run build first')
+
+const run = (m: Machine, ...args: string[]) =>
+  spawnSync(process.execPath, ['--permission', `--allow-fs-read=${m.root}`, `--allow-fs-read=${repo}`, join(repo, 'test', 'built-run.mjs'), m.root, m.context.platform, ...args], { encoding: 'utf8', env: {}, cwd: repo })
+
+/** Content and time of every file, to prove a scan changes nothing. */
+function snapshot(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true }).map((e) => {
+    const path = join(e.parentPath, e.name)
+    const s = statSync(path)
+    return `${path} ${s.mtimeMs} ${e.isFile() ? readFileSync(path).toString('hex') : 'folder'}`
+  }).sort()
+}
+
+for (const platform of ['linux', 'win32'] as const) {
+  for (const { name, sample, secrets } of leakSamples(marker)) {
+    test(`${name} on ${platform}: no secret shown, no file changed, nothing started`, () => {
+      const m = machine({ ...sample, platform })
+      const before = snapshot(m.root)
+      let shown = ''
+      for (const args of [['scan'], ['scan', '--no-open'], ['scan', '--json']]) {
+        const r = run(m, ...args)
+        assert.equal(r.status, 0, r.stderr)
+        assert.ok(r.stdout.length > 500)
+        shown += r.stdout + r.stderr
+        // No control characters or disguised text either.
+        assert.doesNotMatch(r.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/)
+      }
+      assert.deepEqual(leaked(shown, secrets), [])
+      assert.deepEqual(snapshot(m.root), before)
+      assert.equal(existsSync(marker), false)
+    })
+  }
+}
+
+test('the leak check itself notices raw and encoded secrets', () => {
+  const secrets = { a: 'sup3r-s3cret-value' }
+  for (const text of ['x sup3r-s3cret-value y', Buffer.from('id: sup3r-s3cret-value!').toString('base64'), Buffer.from('sup3r-s3cret-value').toString('hex'), '%73up3r-s3cret-value', '\\u0073up3r-s3cret-value']) {
+    assert.deepEqual(leaked(text, secrets), ['a'], text)
+  }
+  assert.deepEqual(leaked('nothing here', secrets), [])
+})
+
+test('JSON output is only JSON, with a version', () => {
+  const r = run(machine(samples.claudeRisky), 'scan', '--json')
+  const report = JSON.parse(r.stdout)
+  assert.equal(report.schemaVersion, 1)
+  assert.equal(report.findings.length > 0, true)
+})
+
+test('exit codes and messages', () => {
+  const m = machine(samples.claudeRisky)
+  assert.equal(run(m, 'scan').status, 0)
+  for (const args of [['scan', '--project', 'missing-folder'], ['scan', '--what'], ['delete'], ['scan', 'extra']]) {
+    const r = run(m, ...args)
+    assert.equal(r.status, 1, args.join(' '))
+    assert.equal(r.stdout, '')
+    assert.ok(r.stderr.length > 10)
+    // It never repeats what was typed, in case that was a secret.
+    assert.doesNotMatch(r.stderr, /missing-folder|what|extra/)
+  }
+  assert.match(run(m, '--help').stdout, /scan/)
+  assert.match(run(machine(samples.empty), 'scan').stdout, /No agents found/)
+})
+
+// Elsewhere the real command reads fixed folders under /etc or /Library, which could be
+// real settings, so there it only runs on CI machines.
+test('the real command works', { skip: process.platform !== 'win32' && !process.env.CI }, () => {
+  const m = machine({ ...samples.claudeRisky, platform: process.platform })
+  const env = { USERPROFILE: m.context.home, HOME: m.context.home, ProgramFiles: join(m.root, 'system'), ProgramData: join(m.root, 'system'), SystemRoot: process.env.SystemRoot ?? '' }
+  const r = spawnSync(process.execPath, [join(repo, 'dist', 'cli.js'), 'scan', '--project', m.context.project], { encoding: 'utf8', env, cwd: m.root })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout.replace(/\s+/g, ' '), /Claude Code can read your AWS keys, open any website and run any command without asking you\./)
+})
+
+test('every hidden command keeps its own row', () => {
+  const { sample } = leakSamples(marker)[0]!
+  const report = JSON.parse(run(machine({ ...sample, platform: 'linux' }), 'scan', '--json').stdout)
+  const hidden = report.grants.filter((g: { target: string }) => g.target.startsWith('(hidden command'))
+  assert.equal(hidden.length, 7)
+})
