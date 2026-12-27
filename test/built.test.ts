@@ -91,3 +91,11 @@ test('every hidden command keeps its own row', () => {
   const hidden = report.grants.filter((g: { target: string }) => g.target.startsWith('(hidden command'))
   assert.equal(hidden.length, 7)
 })
+
+test('the real command serves its dashboard until it is stopped', { skip: process.platform !== 'win32' }, () => {
+  const m = machine({ ...samples.claudeRisky, platform: 'win32' })
+  const env = { USERPROFILE: m.context.home, ProgramFiles: join(m.root, 'system'), ProgramData: join(m.root, 'system'), SystemRoot: process.env.SystemRoot ?? '' }
+  const r = spawnSync(process.execPath, [join(repo, 'test', 'built-dashboard.mjs'), 'scan', '--project', m.context.project], { encoding: 'utf8', env, cwd: m.root, timeout: 20000 })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout), { answers: [401, 200], stopped: true, said: true })
+})

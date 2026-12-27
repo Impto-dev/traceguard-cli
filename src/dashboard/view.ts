@@ -55,8 +55,8 @@ export interface Cell {
 export interface Row {
   key: string
   label: string
-  /** True for paths, commands and names taken from a config. */
-  code: boolean
+  /** The end of the label, when it is a path, command or name taken from a config. */
+  code: string | null
   cells: Cell[]
 }
 export interface Group {
@@ -102,7 +102,7 @@ export function accessTable(report: Report): Group[] {
     if (rows.has(key)) continue
     const plain = LABELS[key]
     const label = plain ?? (g.kind === 'file' && g.action === 'write' ? `Edit ${g.target}` : g.target)
-    rows.set(key, { key, kind: g.kind, label, code: plain === undefined, cells: agents.map((a) => cell(a, key, g)) })
+    rows.set(key, { key, kind: g.kind, label, code: plain === undefined ? g.target : null, cells: agents.map((a) => cell(a, key, g)) })
   }
   const pick = (...kinds: Grant['kind'][]) => [...rows.values()].filter((r) => kinds.includes(r.kind)).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind)).map(({ kind: _, ...row }) => row)
   return [

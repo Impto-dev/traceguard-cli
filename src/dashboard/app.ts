@@ -1,20 +1,9 @@
 import type { AgentId, Finding, Fix, Report, Source } from '../model.ts'
+import { drawAccess } from './access.ts'
+import { el, get } from './dom.ts'
 import { byPlace, copyText, joinWords, place, reportView } from './view.ts'
 
 type Child = Node | string | null | undefined | false
-
-/** Makes an element. Text always goes in as text, so nothing from a config can become HTML. */
-export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Record<string, string | boolean | ((e: Event) => void)> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  for (const [name, value] of Object.entries(attributes)) {
-    if (typeof value === 'function') node.addEventListener(name, value)
-    else if (value === true) node.setAttribute(name, '')
-    else if (value !== false) node.setAttribute(name, value)
-  }
-  node.append(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false))
-  return node
-}
-const get = (id: string) => document.getElementById(id)!
 
 // --- Session token: taken from the address bar, then removed from it ---
 const KEY = 'traceguard-token'
@@ -100,7 +89,7 @@ function copyButton(fix: Fix, look: 'go' | 'link'): HTMLButtonElement {
 }
 
 const sourceLine = (s: Source) => el('li', {}, el('code', {}, `${place(s)}: ${s.says}`))
-export const sourceList = (sources: Source[]) =>
+const sourceList = (sources: Source[]) =>
   sources.length > 0 ? el('ul', { class: 'where' }, ...sources.map(sourceLine)) : el('p', { class: 'where' }, 'No setting says so. This is how it works by default.')
 
 function row(f: Finding): HTMLElement {
@@ -175,7 +164,8 @@ function draw() {
     if (name === tab) get(`tab-${name}`).setAttribute('aria-current', 'page')
     else get(`tab-${name}`).removeAttribute('aria-current')
   }
-  get('main').replaceChildren(...drawReport(report).filter((c): c is Node => c instanceof Node))
+  const access = tab === 'access' && report.agents.some((a) => a.found)
+  get('main').replaceChildren(...(access ? drawAccess(report, sourceList, say) : drawReport(report)).filter((c): c is Node => c instanceof Node))
 }
 
 for (const name of ['report', 'access'] as const) {

@@ -192,6 +192,102 @@ describe('Report', { concurrency: 4 }, () => {
   })
 })
 
+describe('All access', { concurrency: 4 }, () => {
+  const access = async (sample: Sample, options = {}) => {
+    const o = await open(browser, sample, options)
+    await o.page.click('#tab-access')
+    return o
+  }
+  const cell = (page: Page, row: string, column: number) => page.locator('tr').filter({ has: page.getByRole('rowheader', { name: row, exact: true }) }).locator('td button').nth(column)
+
+  test('every cell has a mark and a word, and red only means a risk', async () => {
+    const o = await access(both)
+    const cells = [['Read project files', 'Allowed', 'Allowed'], ['.env', 'Allowed', 'Allowed'], ['Any shell command', 'Allowed', 'Allowed'], ['Web search', 'Asks first', 'Allowed'], ['github', 'Asks first', 'Not connected'], ['Edit /srv/shared', 'Allowed', 'Allowed']] as const
+    for (const [row, ...words] of cells) for (const [i, word] of words.entries()) assert.equal(await cell(o.page, row, i).innerText(), word, `${row} ${i}`)
+    assert.deepEqual(await o.page.locator('.group').allInnerTexts(), ['Files', 'Commands and network', 'MCP servers'])
+    const red = (row: string, i: number) => cell(o.page, row, i).evaluate((e) => getComputedStyle(e).color === 'rgb(184, 50, 31)')
+    assert.deepEqual([await red('Read project files', 0), await red('Any shell command', 0), await red('Any shell command', 1), await red('Web search', 1)], [false, true, false, false])
+    assert.equal(await o.page.locator('td button > i[aria-hidden]').count(), await o.page.locator('td button').count())
+    assert.deepEqual(o.trouble, [])
+    await o.close()
+  })
+
+  test('a cell opens its reason and every source, right below it', async () => {
+    const o = await access(both)
+    const website = cell(o.page, 'Any website', 0)
+    await website.click()
+    const below = o.page.locator('tr:has(button[aria-expanded="true"]) + tr.detail')
+    assert.match(await below.innerText(), /Claude Code: Any website[\s\S]*\.claude\/settings\.json, line 4: "WebFetch"[\s\S]*~\/\.claude\/settings\.json, line 6: "WebFetch"[\s\S]*line 5: "Bash\(\*\)"/)
+    assert.match(await website.evaluate((e) => getComputedStyle(e).boxShadow), /rgb\(23, 35, 58\) 0px 0px 0px 2px inset/)
+    // Focus stays on the cell, and the same key closes it again.
+    await o.page.keyboard.press('Enter')
+    assert.equal(await o.page.locator('.detail').count(), 0)
+    // A cell that follows a wider rule says so.
+    await cell(o.page, 'Edit /srv/shared', 0).click()
+    assert.match(await below.innerText(), /follows "Edit files outside the project"/)
+    await o.close()
+  })
+
+  test('search and filter', async () => {
+    const o = await access(both)
+    const rows = () => o.page.locator('th[scope="row"]').allInnerTexts()
+    await o.page.fill('#search', 'AWS')
+    assert.deepEqual(await rows(), ['~/.aws'])
+    await o.page.fill('#search', 'zzz')
+    assert.equal(await o.page.innerText('.nothing'), 'Nothing matches. Clear the search to see everything.')
+    await o.page.fill('#search', '')
+    const all = (await rows()).length
+    await o.page.check('input[type=checkbox]')
+    const some = await rows()
+    assert.ok(some.length < all && !some.includes('github') && some.includes('Any shell command'))
+    // Both survive changing tabs.
+    await o.page.fill('#search', 'env')
+    await o.page.click('#tab-report')
+    await o.page.click('#tab-access')
+    assert.equal(await o.page.inputValue('#search'), 'env')
+    assert.deepEqual(await rows(), ['.env'])
+    await o.close()
+  })
+
+  test("cells that a broken file affects say can't tell", async () => {
+    const o = await access({ files: { ...samples.claudeBroken.files, ...samples.codexRisky.files } })
+    assert.equal(await cell(o.page, 'Any shell command', 0).innerText(), "Can't tell")
+    assert.equal(await cell(o.page, 'postgres', 0).innerText(), "Can't tell")
+    assert.equal(await cell(o.page, 'Any website', 0).innerText(), 'Allowed')
+    await cell(o.page, 'Read project files', 0).click()
+    assert.doesNotMatch(await o.page.innerText('.detail'), /by default/)
+    await o.close()
+  })
+
+  test('keyboard, headers that stay put, and no agents', async () => {
+    const o = await access(both, { viewport: { width: 1280, height: 400 } })
+    await o.page.focus('#search')
+    await o.page.keyboard.press('Tab')
+    await o.page.keyboard.press('Space')
+    assert.equal(await o.page.isChecked('input[type=checkbox]'), true)
+    await o.page.keyboard.press('Tab')
+    await o.page.keyboard.press('Enter')
+    assert.equal(await o.page.locator('.detail').count(), 1)
+    assert.match(await o.page.evaluate(() => getComputedStyle(document.activeElement!).outlineOffset), /-2px/)
+    await o.page.evaluate(() => scrollTo(0, 300))
+    assert.equal((await o.page.locator('thead th').first().boundingBox())!.y, 0)
+    await o.close()
+    const none = await access(samples.empty)
+    assert.match(await text(none.page), /No agents found/)
+    await none.close()
+  })
+
+  test('readable, and nothing scrolls sideways at 360px', async () => {
+    await Promise.all([both, samples.claudeBroken, samples.codexProfile, leakSamples('C:/nope/marker')[0]!.sample].map(async (sample) => {
+      const o = await access(sample, { viewport: { width: 360, height: 700 } })
+      await o.page.locator('td button').first().click()
+      assert.equal(await sideways(o.page), false)
+      assert.deepEqual(await faint(o.page), [])
+      await o.close()
+    }))
+  })
+})
+
 describe('Hostile settings', { concurrency: 3 }, () => {
   for (const { name, sample, secrets } of leakSamples('C:/nope/marker')) {
     test(`${name}: no secret in the page, and nothing from a config runs`, async () => {
