@@ -1,0 +1,97 @@
+import * as nodeFs from 'node:fs'
+import { own, type Safe } from './safe.ts'
+
+/** The only file calls TraceGuard makes. None of them can write. */
+export interface ReadOnlyFs {
+  readFileSync(path: string): Buffer
+  statSync(path: string): { isFile(): boolean; isDirectory(): boolean; size: number }
+  realpathSync(path: string): string
+  readdirSync(path: string): string[]
+}
+
+const realFs: ReadOnlyFs = {
+  readFileSync: (p) => nodeFs.readFileSync(p),
+  statSync: (p) => nodeFs.statSync(p),
+  realpathSync: (p) => nodeFs.realpathSync(p),
+  readdirSync: (p) => nodeFs.readdirSync(p),
+}
+
+export type ReadResult =
+  | { status: 'ok'; text: string }
+  | { status: 'missing' }
+  | { status: 'unreadable'; why: Safe }
+
+const MAX_BYTES = 64 * 1024 * 1024
+const SECRET_FILES = [
+  /(^|\/)\.env(\.[^/]*)?$/i,
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$/i,
+  /\.(pem|key|p12|pfx|ppk|kdbx)$/i,
+  /(^|\/)(auth\.json|credentials|\.credentials\.json|\.netrc|\.pgpass|\.npmrc|\.git-credentials|hosts\.yml)$/i,
+  /(^|\/)(\.ssh|\.aws|\.gnupg|\.azure|\.kube)\/[^/]+$/i,
+  /(^|\/)gcloud\/[^/]*(credential|token)[^/]*$/i,
+]
+
+export const isSecretFile = (path: string) => SECRET_FILES.some((r) => r.test(path.replaceAll('\\', '/')))
+
+export class Reader {
+  readonly #fs: ReadOnlyFs
+
+  constructor(fs: ReadOnlyFs = realFs) {
+    this.#fs = fs
+  }
+
+  read(path: string): ReadResult {
+    try {
+      // A project could link its settings file to a private key, so check the real path too.
+      const real = this.#fs.realpathSync(path)
+      if (isSecretFile(path) || isSecretFile(real)) {
+        return { status: 'unreadable', why: own('It points to a secret file, so TraceGuard did not open it.') }
+      }
+      const stat = this.#fs.statSync(real)
+      if (!stat.isFile()) return { status: 'unreadable', why: own('It is not a normal file.') }
+      if (stat.size > MAX_BYTES) return { status: 'unreadable', why: own('It is too big to read.') }
+      return { status: 'ok', text: this.#fs.readFileSync(real).toString('utf8').replace(/^\ufeff/, '') }
+    } catch (error) {
+      const code = errorCode(error)
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' }
+      return { status: 'unreadable', why: own('TraceGuard was not allowed to read it.') }
+    }
+  }
+
+  /** Checks for a file or folder without opening it. Null means it can't tell. */
+  exists(path: string): boolean | null {
+    try {
+      this.#fs.statSync(path)
+      return true
+    } catch (error) {
+      const code = errorCode(error)
+      return code === 'ENOENT' || code === 'ENOTDIR' ? false : null
+    }
+  }
+
+  isFolder(path: string): boolean {
+    try {
+      return this.#fs.statSync(path).isDirectory()
+    } catch (error) {
+      errorCode(error)
+      return false
+    }
+  }
+
+  /** File names in a folder, sorted. Null means it exists but can't be listed. */
+  list(path: string): string[] | null {
+    try {
+      return this.#fs.readdirSync(path).sort()
+    } catch (error) {
+      const code = errorCode(error)
+      return code === 'ENOENT' || code === 'ENOTDIR' ? [] : null
+    }
+  }
+}
+
+/** Only ordinary file errors are handled. Anything else is a bug and must surface. */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code !== 'string') throw error
+  return code
+}
