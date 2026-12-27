@@ -210,9 +210,11 @@ describe('Hostile settings', { concurrency: 3 }, () => {
     })
   }
   test('markup in a name is shown as text', async () => {
-    const o = await open(browser, { files: { [`${PROJECT}/.git/HEAD`]: '', [`${HOME}/.claude/settings.json`]: '{}', [`${PROJECT}/.mcp.json`]: JSON.stringify({ mcpServers: { '<img src=x onerror=alert(1)>': { command: 'npx', args: ['-y', 'x-mcp'] } } }) } })
-    assert.match(await text(o.page), /<img src=x onerror=alert\(1\)>/)
-    assert.equal(await o.page.locator('img').count(), 0)
+    const o = await open(browser, { files: { [`${PROJECT}/.git/HEAD`]: '', [`${HOME}/.claude/settings.json`]: '{}', [`${PROJECT}/.mcp.json`]: JSON.stringify({ mcpServers: { '<script>alert(1)</script><h1>hi': { command: 'npx', args: ['-y', 'x-mcp'] } } }) } })
+    assert.match(await text(o.page), /<script>alert\(1\)<\/script><h1>hi/)
+    assert.equal(await o.page.locator('script:not([src="/app.js"])').count(), 0)
+    assert.equal(await o.page.locator('h1').count(), 1)
+    assert.deepEqual(o.trouble, [])
     await o.close()
   })
 })
