@@ -22,6 +22,9 @@ const FILES: Record<string, [file: string, type: string]> = {
   '/fonts/public-sans-latin-600-normal.woff2': ['fonts/public-sans-latin-600-normal.woff2', 'font/woff2'],
 }
 
+/** Only in the packaged version, which has other people's code inside it. */
+const LICENCES: [string, string] = ['licences.txt', 'text/plain; charset=utf-8']
+
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
@@ -77,7 +80,7 @@ export async function startServer(serving: Serving, asset: Asset = fromDisk): Pr
     if (site !== undefined && site !== 'same-origin' && !(site === 'none' && !path.startsWith('/api/'))) return json(403, { error: 'Wrong origin.' })
 
     if (!path.startsWith('/api/')) {
-      const file = Object.hasOwn(FILES, path) ? FILES[path] : undefined
+      const file = serving.app && path === '/licences.txt' ? LICENCES : Object.hasOwn(FILES, path) ? FILES[path] : undefined
       if (!file) return json(404, { error: 'Not found.' })
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, { error: 'Not allowed.' })
       const body = asset(file[0])

@@ -125,6 +125,8 @@ i { flex: none; width: 12px; height: 12px; border: 2px solid currentColor; borde
 .project .who, .project code { color: var(--quiet); }
 .project code { grid-column: 1 / -1; }
 h1:focus { outline: none; }
+.foot { margin-top: 40px; }
+.foot a { color: var(--quiet); }
 
 @media (max-width: 560px) {
   .page { padding: 16px; }

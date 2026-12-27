@@ -93,6 +93,7 @@ export function drawStart(listed: Listed, pick: (what: Pick) => Promise<string |
   ].filter((n) => n !== false)
   if (some) out.push(el('section', {}, title, list, ...notes))
   else out.push(...notes)
+  out.push(el('p', { class: 'foot' }, el('a', { href: '/licences.txt', target: '_blank', rel: 'noopener', class: 'link' }, 'Licences')))
   return out
 }
 
