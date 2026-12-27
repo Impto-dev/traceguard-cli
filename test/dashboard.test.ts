@@ -61,15 +61,18 @@ describe('Report', { concurrency: 4 }, () => {
 
   test('copying a fix, and the button going back', async () => {
     const o = await open(browser, samples.claudeRisky, { permissions: ['clipboard-read', 'clipboard-write'] })
+    // The button changes once the clipboard is done, which can take a moment.
+    const copied = () => o.page.waitForFunction(() => document.querySelector('.go')!.textContent === 'Copied')
     await o.page.click('.go')
-    assert.equal(await o.page.innerText('.go'), 'Copied')
+    await copied()
     assert.equal(await o.page.evaluate(() => navigator.clipboard.readText()), '"Read(~/.aws/**)"')
     await o.page.waitForFunction(() => document.querySelector('.go')!.textContent === 'Copy fix', null, { timeout: 3000 })
     await o.page.click('h1 button:has-text("open any website")')
     await o.page.click('.go')
+    await copied()
     // Several places need changing, so all of them are copied.
-    const copied = await o.page.evaluate(() => navigator.clipboard.readText())
-    for (const part of ['.claude/settings.json, line 4', '~/.claude/settings.json, line 6', '- "WebFetch"']) assert.ok(copied.includes(part), part)
+    const text = await o.page.evaluate(() => navigator.clipboard.readText())
+    for (const part of ['.claude/settings.json, line 4', '~/.claude/settings.json, line 6', '- "WebFetch"']) assert.ok(text.includes(part), part)
     await o.close()
   })
 
