@@ -26,7 +26,7 @@ try {
   writeFileSync(join(home, '.aws', 'credentials'), 'made up')
   writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default', allow: ['Bash(*)'] } }, null, 2))
 
-  const bin = join(app, 'node_modules', 'traceguard-cli', 'dist', 'cli.js')
+  const bin = join(app, 'node_modules', '@traceguard', 'cli', 'dist', 'cli.js')
   const shims = readdirSync(join(app, 'node_modules', '.bin'))
   if (!shims.includes('traceguard-cli')) throw new Error('The command was not installed.')
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, ProgramFiles: join(work, 'system'), ProgramData: join(work, 'system') }
