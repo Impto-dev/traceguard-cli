@@ -112,5 +112,5 @@ function inside(root: string): ReadOnlyFs {
     if (at !== root && !at.startsWith(root + path.sep)) throw Object.assign(new Error(), { code: 'EACCES' })
     return at
   }
-  return { readFileSync: (p) => fs.readFileSync(real(p)), statSync: (p) => fs.statSync(real(p)), realpathSync: real, readdirSync: (p) => fs.readdirSync(real(p)) }
+  return { readFileSync: (p) => fs.readFileSync(real(p)), pieces: () => { throw new Error('The pull request check never reads past sessions.') }, statSync: (p) => fs.statSync(real(p)), realpathSync: real, readdirSync: (p) => fs.readdirSync(real(p)) }
 }

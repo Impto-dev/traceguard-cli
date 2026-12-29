@@ -87,7 +87,7 @@ test('broken, unknown and unreadable sessions are counted, never guessed', () =>
   save(m, 'a.jsonl', `not json\n[1]\nnull\n${good}{"type":"assistant","message":`)
   const file = save(m, 'b.jsonl', 'x')
   const real = guardedFs(m.root)
-  m.context.reader = new Reader({ ...real, readFileSync: (p) => { if (p === file) throw Object.assign(new Error(), { code: 'EACCES' }); return real.readFileSync(p) } })
+  m.context.reader = new Reader({ ...real, pieces: (p) => { if (p === file) throw Object.assign(new Error(), { code: 'EACCES' }); return real.pieces(p) } })
   const used = usedOf(m)
   assert.deepEqual([used.sessions, used.unknown, used.unreadable], [1, 6, 1])
   assert.equal(row(used.rows, 'network:read:Web search')!.times, 1)
@@ -105,7 +105,7 @@ test('no session file is opened unless asked', async () => {
   const real = guardedFs(m.root)
   const opened: string[] = []
   const note = <T>(f: (p: string) => T) => (p: string) => (opened.push(p.replaceAll('\\', '/')), f(p))
-  m.context.reader = new Reader({ readFileSync: note(real.readFileSync), statSync: note(real.statSync), realpathSync: note(real.realpathSync), readdirSync: note(real.readdirSync) })
+  m.context.reader = new Reader({ readFileSync: note(real.readFileSync), pieces: note(real.pieces), statSync: note(real.statSync), realpathSync: note(real.realpathSync), readdirSync: note(real.readdirSync) })
   assert.equal(scan(m.context, NOW).used, undefined)
   assert.ok(opened.length > 0 && !opened.some((p) => p.includes('/.claude/projects')))
   scanUsed(m.context, NOW)
@@ -249,7 +249,7 @@ test('only sessions that are certainly from this project count', () => {
     mkdirSync(folder)
     symlinkSync(away, join(folder, 'subagents'), 'junction')
     const real = guardedFs(m.root)
-    m.context.reader = new Reader({ ...real, readdirSync: (p) => (assert.doesNotMatch(p, /subagents$/), real.readdirSync(p)), readFileSync: (p) => (assert.doesNotMatch(p, /other\.jsonl$/), real.readFileSync(p)) })
+    m.context.reader = new Reader({ ...real, readdirSync: (p) => (assert.doesNotMatch(p, /subagents$/), real.readdirSync(p)), pieces: (p) => (assert.doesNotMatch(p, /other\.jsonl$/), real.pieces(p)) })
   })
   assert.deepEqual([linked.commands, linked.unreadable], [1, 1])
 })
@@ -310,7 +310,7 @@ test('a normal scan does not open a session that a settings file links to', () =
   const real = guardedFs(m.root)
   // Making a real link needs admin rights on Windows, which also has other names for the same file.
   for (const name of [file, `${file}::$DATA`, `${file}.`, file.replace('a.jsonl', 'A~1.JSO')]) {
-    m.context.reader = new Reader({ ...real, realpathSync: (p) => (p.endsWith('.mcp.json') ? name : real.realpathSync(p)), readFileSync: (p) => (assert.doesNotMatch(p, /\.jso/i), real.readFileSync(p)) })
+    m.context.reader = new Reader({ ...real, realpathSync: (p) => (p.endsWith('.mcp.json') ? name : real.realpathSync(p)), pieces: () => assert.fail('it was opened'), readFileSync: (p) => (assert.doesNotMatch(p, /\.jso/i), real.readFileSync(p)) })
     assert.match(JSON.stringify(scan(m.context, NOW).problems), /did not open it/, name)
   }
 })
@@ -342,4 +342,74 @@ test('reading stops when it takes too long, and says so', () => {
   assert.deepEqual(read(0), [0, 1, true])
   // The first call used up the time, so the second is never reached.
   assert.deepEqual(read(1000, 1100), [1, 1, true])
+})
+
+test('a session bigger than the limit for settings is still read', () => {
+  const m = withRules(['WebSearch', 'WebFetch'])
+  const p = m.context.project
+  // Longer than one piece, and written in letters that take more than one byte.
+  const filler = JSON.stringify({ type: 'progress', note: '\u00e9\u6f22'.repeat(300_000) })
+  save(m, 'a.jsonl', lines(p, [bash('ls')]) + `${filler}\n`.repeat(50) + lines(p, [{ name: 'WebSearch', input: {} }]))
+  const { sessions, unreadable, unknown, rows } = usedOf(m)
+  assert.deepEqual([sessions, unreadable, unknown], [1, 0, 0])
+  assert.equal(row(rows, 'network:read:Web search')!.times, 1)
+  assert.equal(row(rows, 'network:read:Web search')!.answer, 'used')
+})
+
+test('lines come out whole wherever the pieces end, and a line too long is not kept', () => {
+  const m = withRules([])
+  const all = Buffer.from('\ufeffone\n\u00e9\u6f22\r\n\nlast')
+  const file = save(m, 'a.jsonl', 'x')
+  const read = (size: number, longest?: number, fail = false) => {
+    const reader = new Reader({ ...guardedFs(m.root), *pieces() {
+      const shared = Buffer.alloc(size)
+      for (let at = 0; at < all.length; at += size) yield shared.subarray(0, all.copy(shared, 0, at, at + size))
+      if (fail) throw Object.assign(new Error(), { code: 'EIO' })
+    } })
+    const session = reader.readSession(file, longest)
+    assert.ok(session.status === 'ok')
+    return [...session.lines()].filter((l) => l !== '')
+  }
+  for (let size = 1; size <= all.length; size++) assert.deepEqual(read(size), ['one', '\u00e9\u6f22\r', 'last'], `${size}`)
+  for (const size of [1, 4, all.length]) assert.deepEqual(read(size, 4), [{ bad: 'long' }, { bad: 'long' }, 'last'])
+  assert.deepEqual(read(5, undefined, true), ['one', '\u00e9\u6f22\r', { bad: 'lost' }])
+})
+
+test('a session that stops being readable halfway keeps what it had, and nothing is called not seen', () => {
+  const m = withRules(['WebSearch', 'WebFetch'])
+  save(m, 'a.jsonl', lines(m.context.project, [{ name: 'WebSearch', input: {} }]))
+  const real = guardedFs(m.root)
+  m.context.reader = new Reader({ ...real, *pieces(p) { yield* real.pieces(p); throw Object.assign(new Error(), { code: 'EIO' }) } })
+  const used = usedOf(m)
+  assert.deepEqual([used.sessions, used.unreadable], [1, 1])
+  assert.equal(row(used.rows, 'network:read:Web search')!.answer, 'used')
+  assert.equal(row(used.rows, 'network:send:Any website')!.answer, 'unknown')
+})
+
+test('reading stops in the middle of an endless line', () => {
+  const m = withRules(['WebSearch'])
+  save(m, 'a.jsonl', 'x')
+  m.context.reader = new Reader({ ...guardedFs(m.root), *pieces() { for (const piece = Buffer.alloc(1024 * 1024, 'x'); ; ) yield piece } })
+  const start = performance.now()
+  assert.equal(readClaudeSessions(m.context, new Date(ago(30)), NOW, () => {}, 300).unreadable, 1)
+  assert.ok(performance.now() - start < 3000)
+})
+
+test('Claude Code\'s own tools are known, and a file it sent is unclear', () => {
+  const answers = (allow: string[], ...calls: Call[]) => {
+    const m = withRules(allow, { [`${PROJECT}/.env`]: 'KEY=1' })
+    save(m, 'a.jsonl', lines(m.context.project, calls))
+    return usedOf(m)
+  }
+  const plain = answers(['WebSearch'], { name: 'SubagentHandback', input: { message: 'zebra' } }, { name: 'ListPlugins', input: {} })
+  assert.deepEqual([plain.unknown, row(plain.rows, 'network:read:Web search')!.answer], [0, 'not-seen'])
+  const monitor = answers(['Bash(git status)', 'Bash(npm test)'], { name: 'Monitor', input: { command: 'git status', description: 'zebra' } })
+  assert.equal(row(monitor.rows, 'command:run:git status')!.answer, 'used')
+  assert.equal(row(monitor.rows, 'command:run:npm test')!.answer, 'not-seen')
+  const sent = answers(['Read', 'WebSearch'], { name: 'SendUserFile', input: { files: ['a.txt', '.env'], status: 'normal' } })
+  assert.equal(row(sent.rows, 'secret:read:.env')!.answer, 'unknown')
+  assert.equal(row(sent.rows, 'secret:read:~/.ssh')!.answer, 'not-seen')
+  assert.equal(row(sent.rows, 'network:read:Web search')!.answer, 'not-seen')
+  // A shape it doesn't know is never guessed.
+  for (const call of [{ name: 'Monitor', input: { ws: 'zebra' } }, { name: 'SendUserFile', input: { files: 'a.txt' } }, { name: 'SendUserFile', input: { files: [1] } }]) assert.equal(row(answers(['WebSearch'], call).rows, 'network:read:Web search')!.answer, 'unknown')
 })

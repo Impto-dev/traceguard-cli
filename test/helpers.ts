@@ -1,7 +1,7 @@
 import * as nodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
-import type { ReadOnlyFs } from '../src/reader.ts'
+import { readPieces, type ReadOnlyFs } from '../src/reader.ts'
 
 /** Thrown when code reaches outside the made-up folders. It has no `code`, so nothing swallows it. */
 export class OutsideRead extends Error {}
@@ -18,6 +18,7 @@ export function guardedFs(root: string): ReadOnlyFs {
   }
   return {
     readFileSync: (p) => nodeFs.readFileSync(check(p)),
+    pieces: (p) => readPieces(check(p)),
     statSync: (p) => nodeFs.statSync(check(p)),
     realpathSync: (p) => check(nodeFs.realpathSync(check(p))),
     readdirSync: (p) => nodeFs.readdirSync(check(p)),
