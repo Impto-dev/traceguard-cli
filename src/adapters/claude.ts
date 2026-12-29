@@ -4,7 +4,7 @@ import { grantId, type Action, type Change, type Confidence, type Decision, type
 import { own, type Safe } from '../safe.ts'
 import { loadClaude, type Folder, type Mode, type ServerDef, type Settings } from './claude-load.ts'
 import { anyCommandRules, anySiteRules, commandRules, commandText, coversCommand, domainRules, fileRules, isIgnoredPathRule, mcpRules, samplePath, wholeTool, type List, type RuleEntry, type RuleSet } from './claude-rules.ts'
-import { splitCommand } from '../commands.ts'
+import { ranUnder } from '../commands.ts'
 import type { Use } from './claude-sessions.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
@@ -170,9 +170,9 @@ export const claude: Adapter = {
 
     const grants: Grant[] = []
     /** Which past uses fall under a grant, and the allow rules that give it. For the used report. */
-    const tests = new Map<string, (use: Use) => boolean>()
+    const tests = new Map<string, (use: Use) => boolean | 'maybe'>()
     const givenBy = new Map<string, RuleEntry[]>()
-    const track = (id: string, test: (use: Use) => boolean, entries: RuleEntry[] = []) => {
+    const track = (id: string, test: (use: Use) => boolean | 'maybe', entries: RuleEntry[] = []) => {
       if (tests.has(id)) return
       tests.set(id, test)
       if (entries.length) givenBy.set(id, entries)
@@ -233,7 +233,7 @@ export const claude: Adapter = {
     // --- Commands ---
     const anyCommand = add('command', 'run', own('Any shell command'), shell)
     track(anyCommand, (use) => use.kind === 'command', ['Bash', 'PowerShell'].flatMap((t) => anyCommandRules(rules, t)))
-    for (const tool of ['Bash', 'PowerShell']) {
+    for (const tool of ['Bash', 'PowerShell'] as const) {
       for (const list of ['deny', 'ask', 'allow'] as const) {
         for (const e of rules[list]) {
           if (e.tool !== tool || e.spec === null || /^:?\*+$/.test(e.spec) || /^(run_in_background|dangerouslyDisableSandbox|command)\s*:/.test(e.spec)) continue
@@ -247,7 +247,7 @@ export const claude: Adapter = {
           const same = rules.allow.filter((r) => r.tool === tool && r.spec !== null && commandText(r.spec) === text)
           // Another rule that covers it too would keep it allowed.
           const wider = rules.allow.some((r) => r.tool === tool && !same.includes(r) && r.spec !== null && !r.hidden && coversCommand(r.spec, text))
-          track(id, (use) => use.kind === 'command' && use.tool === tool && (splitCommand(use.text) ?? [use.text]).some((c) => coversCommand(text, c)), wider ? [] : same)
+          track(id, (use) => use.kind === 'command' && use.tool === tool && ranUnder(text, use.text, tool, (c) => coversCommand(text, c)), wider ? [] : same)
         }
       }
     }
@@ -407,7 +407,10 @@ export const claude: Adapter = {
       problems: files.problems,
       cannotSee: limits(all),
       usage: {
-        match: (use) => [...tests].filter(([, test]) => test(use)).map(([id]) => id),
+        match: (use) => [...tests].flatMap(([id, test]) => {
+          const ran = test(use)
+          return ran ? [[id, ran] as [string, true | 'maybe']] : []
+        }),
         remove(id) {
           const entries = givenBy.get(id)
           // Without the rule, the starting mode decides. Only offer this when that means asking or refusing.
@@ -418,8 +421,12 @@ export const claude: Adapter = {
         },
         narrow(programs) {
           const lines = (['Bash', 'PowerShell'] as const).flatMap((tool) => programs[tool].map((p) => `"${tool}(${p} *)"`))
-          if (shell.decision !== 'allow' || !shellRules().length || mode === 'bypassPermissions' || mode === 'auto') return null
-          const changes = [...swap(shellRules(), lines), ...askChange()]
+          const given = shellRules()
+          if (shell.decision !== 'allow' || !given.length || mode === 'bypassPermissions' || mode === 'auto') return null
+          // Never allow something new: not in a file that didn't allow it, and not for a shell that wasn't open.
+          const open = (tool: string) => given.some((e) => e.tool === tool && (e.spec === null || /^:?\*+$/.test(e.spec)))
+          if (new Set(given.map((e) => e.source.file)).size > 1 || (['Bash', 'PowerShell'] as const).some((tool) => programs[tool].length && !open(tool))) return null
+          const changes = [...swap(given, lines), ...askChange()]
           return fix('Allow only the programs it ran', `${several(changes)}${rest('Other commands')} Scripts that these programs start can still do anything.`, changes)
         },
       },

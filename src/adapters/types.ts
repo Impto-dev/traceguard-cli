@@ -46,8 +46,8 @@ export interface AgentFixes {
 
 /** Lets past sessions be compared with the grants, using the agent's own rules. */
 export interface Usage {
-  /** Ids of the grants that one use falls under. */
-  match(use: Use): string[]
+  /** The grants that one use falls under, by id. "maybe" when the session doesn't settle it. */
+  match(use: Use): [string, true | 'maybe'][]
   /** A fix that takes one unused grant away. Null when no single rule gives it. */
   remove(grant: string): Fix | null
   /** A fix that allows only these programs. Null when no rule allows every command. */

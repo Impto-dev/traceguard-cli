@@ -21,20 +21,31 @@ function usedBy(ctx: ScanContext, scan: AgentScan, now: Date): Used {
   const usage = scan.usage!
   const since = new Date(now.getTime() - DAYS * 24 * 60 * 60 * 1000)
   const seen = new Map<string, { times: number; last: Date }>()
+  const maybe = new Set<string>()
   const programs = { Bash: new Set<Safe>(), PowerShell: new Set<Safe>() }
+  const doubtful: [keyof typeof programs, Safe][] = []
   let commands = 0
+  let anyCommand = false
   let certain = true
-  const counted = readClaudeSessions(ctx, since, (use: Use, at: Date) => {
-    for (const id of usage.match(use)) {
+  const { blind, ...counted } = readClaudeSessions(ctx, since, now, (use: Use, at: Date, sure: boolean) => {
+    for (const [id, ran] of usage.match(use)) {
+      if (!sure || ran === 'maybe') {
+        maybe.add(id)
+        continue
+      }
       const s = seen.get(id)
       seen.set(id, { times: (s?.times ?? 0) + 1, last: s && s.last > at ? s.last : at })
     }
     if (use.kind !== 'command') return
-    commands++
-    const names = programsIn(use.text)
-    if (!names) certain = false
-    else for (const name of names) programs[use.tool].add(name)
+    anyCommand = true
+    if (sure) commands++
+    const names = programsIn(use.text, use.tool)
+    if (!names) return void (certain = false)
+    for (const name of names.sure) sure ? programs[use.tool].add(name) : doubtful.push([use.tool, name])
+    for (const name of names.maybe) doubtful.push([use.tool, name])
   })
+  // A program that may not have run is fine to leave out only if it ran another time.
+  certain &&= !blind && doubtful.every(([tool, name]) => programs[tool].has(name))
   const narrow = commands > 0 && certain && programs.Bash.size + programs.PowerShell.size <= MOST_PROGRAMS
     ? usage.narrow({ Bash: [...programs.Bash].sort(), PowerShell: [...programs.PowerShell].sort() }) : null
 
@@ -43,7 +54,7 @@ function usedBy(ctx: ScanContext, scan: AgentScan, now: Date): Used {
     if (s) return { grant: g.id, answer: 'used', times: s.times, last: s.last.toISOString(), fix: g.kind === 'command' && g.target === 'Any shell command' ? narrow : null }
     // A command can open a file or a site without naming it.
     const hidden = g.kind === 'file' || g.kind === 'secret' || (g.kind === 'network' && g.action === 'send')
-    if (counted.sessions === 0 || (hidden && commands > 0)) return { grant: g.id, answer: 'unknown', times: 0, last: null, fix: null }
+    if (counted.sessions === 0 || blind || maybe.has(g.id) || (hidden && anyCommand)) return { grant: g.id, answer: 'unknown', times: 0, last: null, fix: null }
     return { grant: g.id, answer: 'not-seen', times: 0, last: null, fix: usage.remove(g.id) }
   })
   return { agent: scan.summary.id, days: DAYS, ...counted, commands, programs: narrow ? [...new Set([...programs.Bash, ...programs.PowerShell])].sort() : [], rows }

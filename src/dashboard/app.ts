@@ -21,6 +21,8 @@ const WORDS = inApp
 const PROJECT = 'traceguard-project'
 /** Goes up each time the page moves on, so a slow answer can't undo that. */
 let visit = 0
+/** Goes up each time reading sessions starts or stops, for the same reason. */
+let reads = 0
 
 let report: Report | null = null
 /** What past sessions used. Kept apart from the report, so saving a report never includes it. */
@@ -200,17 +202,19 @@ async function again() {
 /** Reads past sessions, after someone pressed the button. Scans again too, so both are from the same moment. */
 async function readUsed(first: boolean) {
   const mine = ++visit
+  const run = ++reads
+  const late = () => stopped || mine !== visit || run !== reads
   const buttons = [get('rescan'), document.getElementById('read-used')].filter((b): b is HTMLButtonElement => b !== null)
   const restore = () => buttons.forEach((b) => (b.disabled = stopped))
   buttons.forEach((b) => (b.disabled = true))
   if (first) say('Reading past sessions.')
   try {
     const answer = await call('/api/used', 'POST', inApp ? JSON.stringify({ id: sessionStorage.getItem(PROJECT) ?? '' }) : undefined)
-    if (mine !== visit) return
+    if (late()) return
     if (answer.status === 401) return stop(WORDS.old)
     if (!answer.ok) return notice(answer.status === 400 ? ((await answer.json()) as { error: string }).error : WORDS.failed)
     const body = await answer.json()
-    if (mine !== visit) return
+    if (late()) return
     const { used: found, ...rest } = (inApp ? (body as { report: Report }).report : body) as Report
     report = rest
     used = found ?? []
@@ -224,11 +228,13 @@ async function readUsed(first: boolean) {
   } catch {
     stop()
   } finally {
-    restore()
+    if (run === reads) restore()
   }
 }
 function stopUsed() {
+  reads++
   used = null
+  ;(get('rescan') as HTMLButtonElement).disabled = stopped
   draw()
   focusTop()
   say('Stopped reading sessions.')

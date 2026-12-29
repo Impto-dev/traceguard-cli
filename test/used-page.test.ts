@@ -98,6 +98,33 @@ describe('Used', { concurrency: 4 }, () => {
     await o.close()
   })
 
+  test('stopping while it is still reading stays stopped', async () => {
+    const o = await open(browser, wide, {}, undefined, past())
+    await read(o.page)
+    // Holds the answer back inside the page until told to let go.
+    await o.page.evaluate(() => {
+      const real = window.fetch
+      const page = window as unknown as { letGo(): void; asked?: boolean; done?: boolean }
+      const held = new Promise<void>((r) => (page.letGo = r))
+      window.fetch = async (...a) => {
+        const answer = await real(...a)
+        page.asked = true
+        await held
+        setTimeout(() => (page.done = true), 100)
+        return answer
+      }
+    })
+    await o.page.click('#rescan')
+    await o.page.waitForFunction(() => (window as unknown as { asked?: boolean }).asked)
+    await o.page.click('#stop-used')
+    await o.page.evaluate(() => (window as unknown as { letGo(): void }).letGo())
+    await o.page.waitForFunction(() => (window as unknown as { done?: boolean }).done)
+    assert.equal(await o.page.innerText('h1'), FIRST)
+    assert.equal(await o.page.isEnabled('#rescan'), true)
+    assert.deepEqual(o.trouble, [])
+    await o.close()
+  })
+
   test('no sessions, and no Claude Code', async () => {
     const none = await open(browser, wide)
     await read(none.page)

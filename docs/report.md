@@ -49,10 +49,10 @@ This compares what Claude Code can do without asking with what it did in this pr
 | Answer | What it means |
 |---|---|
 | **Not seen** | No session it read shows this. If one rule gives the access, it shows how to take it out, so Claude Code asks next time. |
-| **Used** | How many times, and when it was last used. If any command is allowed but only a few programs ran, it suggests allowing just those. |
-| **Can't tell** | A command could have done this without naming it, or there are no sessions. |
+| **Used** | How many times, and when it was last used. If any command is allowed but only a few well-known programs ran, it suggests allowing just those. |
+| **Can't tell** | A command could have done this without naming it, the call failed or has no clear answer, part of a session couldn't be read or understood, or there are no sessions. |
 
-**"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, and sessions Claude Code has deleted. Claude Code can also change how it saves sessions. TraceGuard counts what it can't understand and tells you.
+**"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, and sessions Claude Code has deleted. Claude Code can also change how it saves sessions. TraceGuard counts what it can't understand, tells you, and then says "Can't tell" instead of "Not seen".
 
 ## Use the JSON
 

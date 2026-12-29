@@ -1,8 +1,8 @@
 // Reads which tools Claude Code used in past sessions. Only runs when someone asks for it.
-// Messages, replies and results are dropped as each line is read. Commands and paths go
-// straight to the caller, which turns them into counts.
+// Messages, replies and results are never passed on. Commands and paths go straight to the
+// caller, which turns them into counts.
 import * as path from 'node:path'
-import { normal, type ScanContext } from '../context.ts'
+import { isInside, normal, type ScanContext } from '../context.ts'
 
 /** One thing an agent did. This is raw text from a session, so it must never be kept or shown. */
 export type Use =
@@ -14,9 +14,9 @@ export type Use =
 
 export interface SessionCount {
   sessions: number
-  /** Session files that could not be opened. */
+  /** Session files or folders that could not be read. */
   unreadable: number
-  /** Lines or tool calls in a shape TraceGuard doesn't know. */
+  /** Lines or tool calls that TraceGuard doesn't know, or that have no clear answer. */
   unknown: number
 }
 
@@ -24,93 +24,168 @@ type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
 
+/** Reading more than this would freeze the page. */
+const MOST_TEXT = 512 * 1024 * 1024
+/** A file with this many broken lines is not a session. */
+const MOST_BROKEN = 1000
+const AN_HOUR = 60 * 60 * 1000
+
 /** Claude Code names a project's folder after its path, with a dash for everything but letters and numbers. */
 export const sessionFolder = (project: string) => project.replace(/[^A-Za-z0-9]/g, '-')
 
-export function readClaudeSessions(ctx: ScanContext, since: Date, onUse: (use: Use, at: Date) => void): SessionCount {
-  const count: SessionCount = { sessions: 0, unreadable: 0, unknown: 0 }
+/**
+ * `onUse` gets `sure: false` for a call that may not have run.
+ * `blind` means something could not be understood at all, so any access could be missing from the answer.
+ */
+export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void): SessionCount & { blind: boolean } {
+  const count = { sessions: 0, unreadable: 0, unknown: 0, blind: false }
+  const unreadable = () => (count.unreadable++, (count.blind = true), false)
+  const strange = () => (count.unknown++, (count.blind = true))
+  let left = MOST_TEXT
   const config = ctx.env.CLAUDE_CONFIG_DIR ? path.resolve(ctx.home, ctx.env.CLAUDE_CONFIG_DIR) : path.join(ctx.home, '.claude')
   const all = path.join(config, 'projects')
   const wanted = normal(ctx, sessionFolder(ctx.project))
-  for (const name of (ctx.reader.list(all) ?? []).filter((n) => normal(ctx, n) === wanted)) {
+  for (const name of list(all).filter((n) => normal(ctx, n) === wanted)) {
     const folder = path.join(all, name)
-    const files = ctx.reader.list(folder)
-    if (files === null) count.unreadable++
-    for (const file of (files ?? []).filter((f) => f.endsWith('.jsonl'))) {
-      const main = readFile(path.join(folder, file))
+    if (!staysIn(folder, all)) {
+      unreadable()
+      continue
+    }
+    for (const file of list(folder).filter((f) => f.endsWith('.jsonl'))) {
+      const main = readFile(path.join(folder, file), folder)
       // Helper agents keep their own files.
       const helpers = path.join(folder, file.slice(0, -'.jsonl'.length), 'subagents')
-      const results = (ctx.reader.list(helpers) ?? []).filter((f) => f.endsWith('.jsonl')).map((f) => readFile(path.join(helpers, f)))
+      const results = list(helpers).filter((f) => f.endsWith('.jsonl')).map((f) => readFile(path.join(helpers, f), folder))
       if ([main, ...results].includes(true)) count.sessions++
     }
   }
   return count
 
+  function list(folder: string): string[] {
+    const names = ctx.reader.list(folder)
+    if (names === null) unreadable()
+    return names ?? []
+  }
+
+  /** A link could lead to another project's sessions. */
+  function staysIn(file: string, folder: string): boolean {
+    const [real, parent] = [ctx.reader.real(file), ctx.reader.real(folder)]
+    return real !== null && parent !== null && isInside(ctx, real, parent)
+  }
+
   /** True when the file has something from this project in the period. */
-  function readFile(file: string): boolean {
+  function readFile(file: string, folder: string): boolean {
     const changed = ctx.reader.changed(file)
     if (changed !== null && changed < since.getTime()) return false
+    if (left <= 0 || !staysIn(file, folder)) return unreadable()
     const read = ctx.reader.read(file)
-    if (read.status !== 'ok') return count.unreadable++, false
-    const lines = read.text.split('\n')
+    if (read.status !== 'ok') return unreadable()
+    left -= read.text.length
+    if (left < 0) return unreadable()
+
+    // Two projects can share a folder name, so the first path inside decides, before anything is counted.
+    let start: string | null = null
+    let talked = false
+    for (const { value } of entries(read.text)) {
+      if (!value) continue
+      talked = true
+      if ((start = text(value.cwd))) break
+    }
+    if (!talked) {
+      // Some files hold no conversation. One that is all broken lines is a different matter.
+      for (const { broken } of entries(read.text)) if (broken) strange()
+      return false
+    }
+    if (!start) return strange(), false
+    if (normal(ctx, start) !== normal(ctx, ctx.project)) return false
+
     const waiting = new Map<string, { use: Use | null; at: Date }>()
-    let ours: boolean | null = null
     let active = false
-    for (const [i, line] of lines.entries()) {
-      if (line.trim() === '') continue
-      let value: unknown
-      try {
-        value = JSON.parse(line)
-      } catch {
-        // The last line of a session that is still open can be half written.
-        if (i < lines.length - 1) count.unknown++
-        continue
-      }
-      if (!isObject(value) || (value.type !== 'assistant' && value.type !== 'user')) continue
-      const cwd = text(value.cwd)
-      // Two projects can share a folder name, so the first path inside decides.
-      if (ours === null && cwd) ours = normal(ctx, cwd) === normal(ctx, ctx.project)
-      if (ours === false) return false
+    for (const { value, broken } of entries(read.text)) {
+      if (broken) strange()
+      if (!value) continue
       const at = new Date(text(value.timestamp) ?? NaN)
-      if (Number.isNaN(at.getTime())) {
-        count.unknown++
+      // A time that hasn't come yet can't be trusted.
+      if (Number.isNaN(at.getTime()) || at.getTime() > now.getTime() + AN_HOUR) {
+        strange()
         continue
       }
       if (at < since) continue
       active = true
+      const byAgent = value.type === 'assistant'
       const parts = isObject(value.message) ? value.message.content : undefined
-      if (!Array.isArray(parts)) continue
+      // Your own messages can be plain text.
+      if (!Array.isArray(parts)) {
+        if (byAgent || typeof parts !== 'string') strange()
+        continue
+      }
       for (const part of parts) {
-        if (!isObject(part)) continue
-        if (value.type === 'assistant' && part.type === 'tool_use') {
+        const type = isObject(part) ? text(part.type) : null
+        if (!isObject(part) || !type || !(byAgent ? AGENT_PARTS : USER_PARTS).has(type)) strange()
+        else if (type === 'tool_use') {
           const id = text(part.id)
           const name = text(part.name)
-          const use = name ? useOf(name, isObject(part.input) ? part.input : {}, cwd ?? ctx.project) : undefined
-          if (!id || use === undefined) count.unknown++
+          const use = name ? useOf(name, isObject(part.input) ? part.input : {}, text(value.cwd) ?? ctx.project) : undefined
+          if (!id || use === undefined) strange()
           else waiting.set(id, { use, at })
-        } else if (value.type === 'user' && part.type === 'tool_result') {
+        } else if (type === 'tool_result') {
           const id = text(part.tool_use_id)
           const call = id ? waiting.get(id) : undefined
           if (!id || !call) continue
           waiting.delete(id)
           if (!call.use) continue
-          const decision = isObject(value.permissionDecision) ? value.permissionDecision.decision : undefined
-          if (decision === 'accept' || (decision === undefined && part.is_error !== true)) onUse(call.use, call.at)
-          // Without a decision, a failed call could have been refused.
-          else if (decision === undefined) count.unknown++
+          const given = value.permissionDecision
+          const decision = isObject(given) ? given.decision : given === undefined || given === null ? null : given
+          if (decision === 'reject') continue
+          // A call that failed may never have started.
+          const sure = (decision === 'accept' || decision === null) && part.is_error !== true
+          if (!sure) count.unknown++
+          onUse(call.use, call.at, sure)
         }
       }
     }
     // No answer was saved, so it may not have run.
-    count.unknown += [...waiting.values()].filter((w) => w.use).length
+    for (const { use, at } of waiting.values()) if (use) count.unknown++, onUse(use, at, false)
     return active
   }
 }
 
+/** The lines of a session that are part of the conversation, one at a time. */
+function* entries(all: string): Generator<{ value?: Json; broken?: true }> {
+  let broken = 0
+  for (let from = 0; from < all.length; ) {
+    const stop = all.indexOf('\n', from)
+    const to = stop === -1 ? all.length : stop
+    const line = to - from > 1 ? all.slice(from, to) : ''
+    from = to + 1
+    if (line.trim() === '') continue
+    let value: unknown
+    try {
+      value = JSON.parse(line)
+    } catch {
+      // The last line of a session that is still open can be half written.
+      if (stop === -1) return
+      yield { broken: true }
+      if (++broken >= MOST_BROKEN) return
+      continue
+    }
+    if (isObject(value) && (value.type === 'assistant' || value.type === 'user')) yield { value }
+  }
+}
+
+const AGENT_PARTS = new Set(['text', 'thinking', 'redacted_thinking', 'tool_use'])
+const USER_PARTS = new Set(['text', 'image', 'document', 'tool_result'])
+
 const READS: Record<string, string> = { Read: 'file_path', NotebookRead: 'notebook_path', Glob: 'path', Grep: 'path', LS: 'path' }
 const WRITES: Record<string, string> = { Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' }
+/** Tools that need none of the access in the report. Helpers they start have their own files. */
+const NO_ACCESS = new Set([
+  'Agent', 'AskUserQuestion', 'BashOutput', 'CronCreate', 'CronDelete', 'CronList', 'EnterPlanMode', 'EnterWorktree', 'ExitPlanMode', 'ExitWorktree', 'KillBash', 'KillShell',
+  'ListAgents', 'ListMcpResourcesTool', 'PushNotification', 'ReadMcpResourceDirTool', 'ReadMcpResourceTool', 'ReportFindings', 'ScheduleWakeup', 'SendMessage', 'Skill', 'SlashCommand',
+  'StructuredOutput', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate', 'TodoRead', 'TodoWrite', 'ToolSearch', 'Workflow',
+])
 
-/** Null for tools that need no access. Undefined when a known tool has an unknown shape. */
+/** Null for tools that need no access. Undefined for an unknown tool, or a known one in an unknown shape. */
 function useOf(name: string, input: Json, cwd: string): Use | null | undefined {
   const file = Object.hasOwn(READS, name) ? READS[name]! : Object.hasOwn(WRITES, name) ? WRITES[name]! : null
   if (file) {
@@ -131,5 +206,6 @@ function useOf(name: string, input: Json, cwd: string): Use | null | undefined {
       return undefined
     }
   }
-  return name.startsWith('mcp__') ? { kind: 'mcp', name } : null
+  if (name.startsWith('mcp__')) return { kind: 'mcp', name }
+  return NO_ACCESS.has(name) ? null : undefined
 }

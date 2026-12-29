@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { sessionFolder } from '../src/adapters/claude-sessions.ts'
 import { programsIn, splitCommand } from '../src/commands.ts'
 import { main } from '../src/main.ts'
 import type { UsedRow } from '../src/model.ts'
@@ -56,13 +57,17 @@ test('refused, unanswered and old calls do not count', () => {
   save(m, 'a.jsonl', lines(m.context.project, [{ ...search, decision: 'reject', error: true }, { ...search, answered: false }, { ...search, decision: null, error: true }, { ...search, days: 31 }, bash('ls')]))
   save(m, 'old.jsonl', lines(m.context.project, [search]), 40)
   const used = usedOf(m)
-  assert.equal(row(used.rows, 'network:read:Web search')!.answer, 'not-seen')
+  assert.equal(row(used.rows, 'network:read:Web search')!.answer, 'unknown')
   assert.equal(used.unknown, 2)
   assert.equal(used.sessions, 1)
-  // A command that ran and failed was still used. So was one from a version that saved no decision.
+  // A refusal is a clear answer. So is a call that is too old.
+  const r = withRules(['WebSearch'])
+  save(r, 'a.jsonl', lines(r.context.project, [{ ...search, decision: 'reject', error: true }, { ...search, days: 31 }]))
+  assert.equal(row(usedOf(r).rows, 'network:read:Web search')!.answer, 'not-seen')
+  // One that failed may never have started. One from a version that saved no decision counts if it worked.
   const n = withRules(['WebSearch'])
   save(n, 'a.jsonl', lines(n.context.project, [{ ...search, error: true }, { ...search, decision: null }]))
-  assert.equal(row(usedOf(n).rows, 'network:read:Web search')!.times, 2)
+  assert.equal(row(usedOf(n).rows, 'network:read:Web search')!.times, 1)
 })
 
 test('helper agents count, and another project with the same folder name does not', () => {
@@ -134,14 +139,25 @@ test('it suggests only the programs that ran, and only when it is sure', () => {
   }
   assert.deepEqual(fixFor(['Bash(*)'], 'git status', 'npm test && git push')!.changes.map((c) => [c.remove, c.add]), [['"Bash(*)"', ['"Bash(git *)"', '"Bash(npm *)"']]])
   for (const unsure of ['bash -c "git status"', 'python x.py', 'git log $(cat x)', './run.sh', 'TOKEN=abc git push', 'for f in *; do rm $f; done', 'cat <<EOF\nhi\nEOF']) assert.equal(fixFor(['Bash(*)'], 'git status', unsure), null, unsure)
-  assert.equal(fixFor(['Bash(*)'], ...'abcdefghi'.split('').map((c) => `${c}x`)), null)
+  assert.equal(fixFor(['Bash(*)'], ...'ls pwd cat git npm curl jq head tail'.split(' ')), null)
 })
 
 test('command lines split only where a shell would', () => {
-  assert.deepEqual(splitCommand('git commit -m "a && b; c" && npm test | tail -5 2>&1'), ['git commit -m "a && b; c"', 'npm test', 'tail -5 2>&1'])
-  assert.deepEqual(splitCommand("echo 'a | b'; ls"), ["echo 'a | b'", 'ls'])
-  for (const hard of ['echo `id`', 'echo "$(id)"', '(cd x; ls)', 'echo "open']) assert.equal(splitCommand(hard), null, hard)
-  assert.deepEqual(programsIn('git add . && git push'), ['git', 'git'])
+  const split = (line: string) => splitCommand(line)?.map((p) => p.text) ?? null
+  assert.deepEqual(split('git commit -m "a && b; c" && npm test | tail -5 2>&1'), ['git commit -m "a && b; c"', 'npm test', 'tail -5 2>&1'])
+  assert.deepEqual(split("echo 'a | b'; ls"), ["echo 'a | b'", 'ls'])
+  for (const hard of ['echo `id`', 'echo "$(id)"', '(cd x; ls)', 'echo "open', 'echo ok # ; ls', '# ls', 'echo x\\;ls', "echo $'a\\'; ls'", 'a'.repeat(20_000)]) assert.equal(split(hard), null, hard)
+  assert.deepEqual(programsIn('git add . && git push'), { sure: ['git', 'git'], maybe: [] })
+  // Only what must have run is certain.
+  const sure = (line: string) => splitCommand(line)!.filter((p) => p.sure).map((p) => p.text)
+  assert.deepEqual(sure('a && b | c'), ['a', 'b', 'c'])
+  assert.deepEqual(sure('a &&\n b; c'), ['a', 'c'])
+  assert.deepEqual(sure('a || b | c; d'), ['a', 'd'])
+  for (const line of ['exit 0; ls', 'if a; then b; fi', 'set -e; a']) assert.deepEqual(sure(line), [], line)
+  assert.deepEqual(splitCommand('"C:\\a\\"; ls', 'PowerShell')!.map((p) => p.text), ['"C:\\a\\"', 'ls'])
+  assert.deepEqual(programsIn('get-content a.txt', 'PowerShell')!.sure, ['Get-Content'])
+  // Only names on TraceGuard's own list are ever shown.
+  for (const other of ['ZebraPass42', 'private.example.com', 'GIT status', 'constructor']) assert.equal(programsIn(other), null, other)
   assert.equal(programsIn('ghp_4f1k9v8i6g4y2w8h5e6y4a0d x'), null)
   assert.equal(programsIn(''), null)
 })
@@ -158,4 +174,110 @@ test('nothing private from a session reaches the output', async () => {
     assert.match(shown, more.length ? /"answer": "used"/ : /Claude Code used \d of the \d+ things it can do without asking\./)
     assert.doesNotMatch(shown, new RegExp(`zebra|${secret}`, 'i'))
   }
+})
+
+test('words from a command never become a program name', () => {
+  for (const command of ['echo ok # ; ZebraPass42', 'echo x\\;ZebraPass42', 'echo hi # ; zebra.example.com', 'echo ok; ZebraPass42', "echo $'a\\'; ZebraPass42'"]) {
+    const m = withRules(['Bash(*)'])
+    save(m, 'a.jsonl', lines(m.context.project, [bash(command)]))
+    const report = scanUsed(m.context, NOW)
+    assert.doesNotMatch(JSON.stringify(report), /zebra/i, command)
+    assert.equal(row(report.used![0]!.rows, 'command:run:Any shell command')!.fix, null, command)
+  }
+})
+
+test('narrowing never allows something new', () => {
+  const fixFor = (allow: string[], calls: Call[], more = {}) => {
+    const m = withRules(allow, more)
+    save(m, 'a.jsonl', lines(m.context.project, calls))
+    return row(usedOf(m).rows, 'command:run:Any shell command')!.fix
+  }
+  const ps: Call = { name: 'PowerShell', input: { command: 'Get-Content a.txt' } }
+  assert.equal(fixFor(['Bash(*)'], [ps]), null)
+  assert.equal(fixFor(['Bash(*)'], [bash('git status'), ps]), null)
+  assert.equal(fixFor(['Bash(python *)'], [bash('git status')]), null)
+  assert.deepEqual(fixFor(['Bash(*)', 'PowerShell(*)'], [ps])!.changes.map((c) => [c.remove, c.add]), [['"Bash(*)"', ['"PowerShell(Get-Content *)"']], ['"PowerShell(*)"', []]])
+  // The project's file is shared with others, so rules never move between files.
+  assert.equal(fixFor(['Bash(*)'], [bash('git status')], { [`${PROJECT}/.claude/settings.json`]: json({ permissions: { allow: ['PowerShell(*)'] } }) }), null)
+  // A program that may not have run is never suggested, or quietly left out.
+  assert.equal(fixFor(['Bash(*)'], [bash('git status || npm test')]), null)
+  assert.equal(fixFor(['Bash(*)'], [bash('git status'), bash('npm test', { error: true })]), null)
+  assert.ok(fixFor(['Bash(*)'], [bash('git status'), bash('git status', { error: true })]))
+})
+
+test('a command that could have run under a rule is never "not seen"', () => {
+  const answer = (rule: string, call: Call) => {
+    const m = withRules([rule])
+    save(m, 'a.jsonl', lines(m.context.project, [call]))
+    const r = row(usedOf(m).rows, `command:run:${rule.slice(5, -1)}`)!
+    assert.equal(r.fix !== null, r.answer === 'not-seen')
+    return r.answer
+  }
+  const git = 'Bash(git status)'
+  assert.equal(answer(git, bash('git status')), 'used')
+  assert.equal(answer(git, bash('ls && git status')), 'used')
+  for (const line of ['echo "$(git status)"', 'X=1 git status', 'false || git status', 'bash -c "git status"', 'g"i"t status; (ls)', '/usr/bin/git status', 'if a; then git status; fi']) assert.equal(answer(git, bash(line)), 'unknown', line)
+  assert.equal(answer(git, bash('git status', { answered: false })), 'unknown')
+  assert.equal(answer(git, bash('git status', { error: true })), 'unknown')
+  assert.equal(answer('Bash(npm *)', bash('true || npm test')), 'unknown')
+  for (const line of ['git log', 'ls', 'npm test && git diff']) assert.equal(answer(git, bash(line)), 'not-seen', line)
+})
+
+test('only sessions that are certainly from this project count', () => {
+  const git = [bash('git status')]
+  const noFolder = (text: string) => text.replaceAll(/"cwd":"[^"]*",/g, '')
+  const check = (put: (m: Machine) => void) => {
+    const m = withRules(['Bash(*)'])
+    put(m)
+    return usedOf(m)
+  }
+  const other = (m: Machine) => `${m.context.project.slice(0, -4)}.app`
+  const nameless = check((m) => save(m, 'a.jsonl', noFolder(lines(m.context.project, git))))
+  assert.deepEqual([nameless.sessions, nameless.commands, nameless.unknown], [0, 0, 1])
+  const late = check((m) => save(m, 'a.jsonl', noFolder(lines(m.context.project, git)) + lines(other(m), [])))
+  assert.deepEqual([late.sessions, late.commands], [0, 0])
+  const linked = check((m) => {
+    save(m, 'a.jsonl', lines(m.context.project, git))
+    const away = join(m.root, 'away')
+    mkdirSync(away)
+    writeFileSync(join(away, 'other.jsonl'), lines(m.context.project, [bash('npm test')]))
+    utimesSync(join(away, 'other.jsonl'), new Date(ago(1)), new Date(ago(1)))
+    const folder = join(m.context.home, '.claude', 'projects', sessionFolder(m.context.project), 'a')
+    mkdirSync(folder)
+    symlinkSync(away, join(folder, 'subagents'), 'junction')
+  })
+  assert.deepEqual([linked.commands, linked.unreadable], [1, 1])
+})
+
+test('anything it does not understand is counted, and nothing is called not seen', () => {
+  const change = (edit: (text: string) => string, calls: Call[] = [bash('git status')]) => {
+    const m = withRules(['Bash(*)', 'WebSearch'])
+    save(m, 'a.jsonl', edit(lines(m.context.project, calls)))
+    const used = usedOf(m)
+    assert.ok(used.unknown > 0)
+    assert.ok(used.rows.every((r) => r.answer !== 'not-seen' && r.fix === null))
+  }
+  change((t) => t.replaceAll('"tool_use"', '"tool_call"'))
+  change((t) => t.replaceAll('"name":"Bash"', '"name":"Shell"'))
+  change((t) => t.replaceAll('"content":[', '"parts":['))
+  change((t) => `${t}not json\n`)
+  change((t) => t.replaceAll(ago(1), ago(-5)))
+  const m = withRules(['WebSearch'])
+  save(m, 'a.jsonl', lines(m.context.project, [{ name: 'WebSearch', input: {}, decision: 'newFormat' }]))
+  assert.deepEqual([usedOf(m).unknown, row(usedOf(m).rows, 'network:read:Web search')!.answer], [1, 'unknown'])
+  // A folder that can't be listed.
+  const n = withRules(['WebSearch'])
+  save(n, 'a.jsonl', lines(n.context.project, []))
+  const real = guardedFs(n.root)
+  n.context.reader = new Reader({ ...real, readdirSync: (p) => { if (p.endsWith('subagents')) throw Object.assign(new Error(), { code: 'EACCES' }); return real.readdirSync(p) } })
+  assert.deepEqual([usedOf(n).unreadable, row(usedOf(n).rows, 'network:read:Web search')!.answer], [1, 'unknown'])
+})
+
+test('huge and broken session files finish quickly', () => {
+  const m = withRules(['Bash(git status)', 'WebSearch'])
+  save(m, 'a.jsonl', lines(m.context.project, [bash('git status;'.repeat(500_000)), bash('a*b'.repeat(500_000))]) + '\n'.repeat(5_000_000))
+  save(m, 'b.jsonl', lines(m.context.project, []) + 'x\n'.repeat(2_000_000))
+  const start = performance.now()
+  assert.equal(usedOf(m).sessions, 2)
+  assert.ok(performance.now() - start < 5000)
 })

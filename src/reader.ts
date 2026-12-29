@@ -82,6 +82,16 @@ export class Reader {
     }
   }
 
+  /** Where a path really leads, after following links. Null means it can't tell. */
+  real(path: string): string | null {
+    try {
+      return this.#fs.realpathSync(path)
+    } catch (error) {
+      errorCode(error)
+      return null
+    }
+  }
+
   isFolder(path: string): boolean {
     try {
       return this.#fs.statSync(path).isDirectory()

@@ -32,12 +32,12 @@ export function usedTitle(used: Used, agent: string): string {
 /** What makes the answer less certain. */
 export function usedNotes(used: Used): string[] {
   const out: string[] = []
-  if (used.unreadable) out.push(`${plural(used.unreadable, 'session file')} could not be read, so something listed as not seen may have been used.`)
+  if (used.unreadable) out.push(`${plural(used.unreadable, 'session file')} could not be read, so anything it didn't see is listed as "Can't tell".`)
   if (used.unknown) out.push(`${plural(used.unknown, 'entry').replace('entrys', 'entries')} could not be understood or had no clear answer, so the counts may be too low.`)
   return out
 }
 export const usedPeriod = (used: Used, agent: string) => (used.sessions === 0 ? 'Nothing to compare yet.' : `Last ${used.days} days, ${plural(used.sessions, `${agent} session`)} in this project.`)
-export const NOT_SHOWN = 'A command can do these without naming them, so a session may not show it.'
+export const NOT_SHOWN = 'A command can do these without naming them, or part of a session was unclear.'
 export const times = (n: number) => plural(n, 'time')
 /** "on 19 December", or "today" where the reader's own clock is known. */
 export function onDay(iso: string, local = false): string {
