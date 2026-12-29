@@ -35,6 +35,9 @@ export function matchPath(ctx: ScanContext, rule: Rule, target: string): Match {
   return !under(key, pathKey(ctx, spec)) ? 'no' : spec === rule.spec ? 'yes' : 'maybe'
 }
 
+/** "~/folder" and "/folder/*" matched nothing in the real tool (1.6.4 on Windows). Other patterns weren't tried. */
+export const doesNothing = (rule: Rule) => rule.spec !== '*' && /^(~[^*]*|[^*]+[\\/]\*)$/.test(rule.spec)
+
 // --- Commands ---
 const SHELLS = 'bash|sh|zsh|dash|fish|cmd|powershell|pwsh|python3?|node|perl|ruby|eval|sudo|xargs'
 const SENDERS = 'curl|wget|http|https|xh|nc|ncat|netcat|Invoke-WebRequest|Invoke-RestMethod|iwr|irm'

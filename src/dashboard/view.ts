@@ -1,5 +1,5 @@
 // Works out what to show. No page access here, so it can be tested on its own.
-import type { AgentId, Change, Finding, Fix, Grant, Report } from '../model.ts'
+import { TEMP_FOLDER, type AgentId, type Change, type Finding, type Fix, type Grant, type Report } from '../model.ts'
 import { LABELS, place } from '../words.ts'
 
 export interface ReportView {
@@ -77,7 +77,7 @@ export function accessTable(report: Report): Group[] {
       return { agent: agent.id, state: 'none', red: false, reason: `${agent.name} has no settings for this server.`, grant: null }
     }
     // Nothing names this one, so the wider row decides.
-    const outside = /^(~|\/|[A-Za-z]:|\.\.\/)/.test(sample.target)
+    const outside = sample.target === TEMP_FOLDER || /^(~|\/|[A-Za-z]:|\.\.\/)/.test(sample.target)
     const wider = sample.kind === 'command' ? 'command:run:Any shell command' : sample.kind === 'network' ? 'network:send:Any website' : `file:${sample.action}:${outside ? 'Files outside the project' : 'Project files'}`
     const from = find(agent.id, wider)
     if (!from) return { agent: agent.id, state: 'unknown', red: false, reason: 'TraceGuard found no setting for this.', grant: null }

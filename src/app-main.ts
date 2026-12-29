@@ -10,7 +10,7 @@ const { platform, env } = process
 // For tests, and for computers where the browser doesn't open by itself.
 const print = process.argv.includes('--print-link')
 await runApp(
-  { home: homedir(), platform, env: { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR, CODEX_HOME: env.CODEX_HOME, APPDATA: env.APPDATA }, system: systemFolders(platform, env), reader: new Reader() },
+  { home: homedir(), platform, env: { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR, CODEX_HOME: env.CODEX_HOME, APPDATA: env.APPDATA, TEMP: env.TEMP }, system: systemFolders(platform, env), reader: new Reader() },
   (url) => (print ? void process.stdout.write(`${url}\n`) : openBrowser(url, platform, env)),
   (name) => Buffer.from(getAsset(name)),
 )

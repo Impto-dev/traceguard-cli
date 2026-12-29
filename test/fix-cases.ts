@@ -100,6 +100,8 @@ env = { C_TOKEN = "hunter7hunter7" }
   antigravityAlwaysBoxedAuto: agy({ agentMode: 'auto', toolPermission: 'always-proceed', enableTerminalSandbox: true, permissions: { allow: ['read_file(%HOME%/.aws)'] } }),
   antigravityAlwaysBoxedUnset: agy({ toolPermission: 'always-proceed', enableTerminalSandbox: true, permissions: { allow: ['read_file(*)', 'write_file(*)'] } }),
   antigravityAlwaysPlan: agy({ agentMode: 'plan', toolPermission: 'always-proceed', permissions: { deny: ['read_file(%HOME%/.ssh)'] } }),
+  antigravityAlwaysAsk: agy({ toolPermission: 'always-proceed', permissions: { ask: ['command(*)', 'read_file(.env)', 'read_url(*)', 'write_file(*)'] } }),
+  antigravityAlwaysBoxedAsk: agy({ agentMode: '', toolPermission: 'always-proceed', enableTerminalSandbox: true, permissions: { ask: ['command(*)', 'read_file(*)', 'write_file(*)'], deny: ['read_file(~/.aws)', 'read_file(%HOME%/.ssh/*)'] } }),
   antigravityUnsetRules: agy({ permissions: { allow: ['command(*)', 'read_url(*)', 'execute_url(*)', 'write_file(*)'] } }),
   antigravityAutoRules: agy({ agentMode: 'auto', allowNonWorkspaceAccess: true, permissions: { allow: ['command(*)', 'read_url(*)', 'write_file(/srv/a)'] } }),
   antigravityEdits: agy({ agentMode: 'accept-edits', allowNonWorkspaceAccess: true, permissions: { allow: ['write_file(/srv/a)', 'write_file(/srv/b)'] } }),
