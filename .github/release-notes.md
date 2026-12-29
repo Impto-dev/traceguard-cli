@@ -1,11 +1,13 @@
-<!-- Notes for 0.3.4. Change this line and "What's new" with every new version. -->
+<!-- Notes for 0.4.0. Change this line and "What's new" with every new version. -->
 See what Claude Code, Codex and Antigravity CLI can do on your computer, in plain words. Pick a project and read the report. It never changes your settings and sends nothing anywhere.
 
 ## What's new
 
-- **The pull request check has a new name:** "TraceGuard agent access check". GitHub Marketplace needs a name nobody else has.
+- **See what Claude Code really used.** The new **Used** tab compares what it can do without asking with what it did in this project in the last 30 days. Where it can, it shows how to take out what you don't need. In a terminal: `scan --used`
+- **It's off until you ask.** It reads your past Claude Code sessions on your computer, and shows only counts, dates and the names of well-known programs. Nothing is saved or sent. [What it reads](https://github.com/Impto-dev/traceguard-cli/blob/v{version}/docs/privacy.md#past-sessions-only-if-you-ask)
+- **It says "Can't tell" when it isn't sure.** That happens often if Claude runs a lot of commands, because a command can open files without naming them.
 
-If you already use the check, nothing changes: the `uses:` line and the options are the same. Everything else is the same as in 0.3.3.
+This works only for Claude Code so far. The pull request check works as before.
 
 Run it with Node 22 or later: `npx @traceguard/cli scan --project path/to/your/project`
 

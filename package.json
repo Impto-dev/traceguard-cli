@@ -1,6 +1,6 @@
 {
   "name": "@traceguard/cli",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "See what Claude Code, Codex and Antigravity CLI can do on your computer without asking you. Read-only and local.",
   "license": "Apache-2.0",
   "repository": {
