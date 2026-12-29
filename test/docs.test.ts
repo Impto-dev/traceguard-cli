@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { main, type World } from '../src/main.ts'
+import { scan } from '../src/scan.ts'
+import { HOME, machine, samples, type Sample } from './samples.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (file: string) => readFileSync(join(root, file), 'utf8')
@@ -47,4 +49,22 @@ test('the skill can be found by both agents, asks first and stays read-only', ()
   // Pre-approved tools would skip the questions this skill relies on.
   assert.doesNotMatch(top, /allowed-tools/)
   assert.ok(text.indexOf('Ask before scanning') < text.indexOf('scan --no-open'))
+})
+
+test('the documentation list names every page', () => {
+  const index = read('docs/README.md')
+  for (const page of pages.filter((p) => p.startsWith('docs/') && p !== 'docs/README.md')) assert.ok(index.includes(`](${page.slice(5)})`), `docs/README.md leaves out ${page}`)
+})
+
+test('the examples in the docs give the results the docs promise', () => {
+  const example = (page: string, name: string) => new RegExp(`<!-- example: ${name} -->\\n\`\`\`\\w+\\n([\\s\\S]*?)\`\`\``).exec(read(page).replaceAll('\r\n', '\n'))![1]!
+  const scanSample = (sample: Sample) => scan(machine(sample).context)
+  const base = samples.claudeSafe.files
+  const others = Object.fromEntries(Object.entries(base).filter(([file]) => file !== `${HOME}/.claude/settings.json`))
+  const claude = (name: string) => scanSample({ files: { ...others, [`${HOME}/.claude/settings.json`]: example('docs/fix.md', name) } })
+  assert.equal(claude('before').findings.filter((f) => f.level === 'high').length, 2)
+  assert.deepEqual(claude('after').findings, [])
+  const codex = scanSample({ files: { ...others, [`${HOME}/.codex/config.toml`]: example('docs/codex.md', 'codex') } })
+  assert.deepEqual(codex.findings, [])
+  assert.ok(codex.agents.some((a) => a.id === 'codex' && a.found))
 })

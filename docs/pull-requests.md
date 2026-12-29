@@ -1,6 +1,6 @@
 # Check pull requests
 
-This check shows when a pull request lets AI coding agents do more. It runs on GitHub, compares the repository before and after the pull request, and says what each changed setting opens.
+**This check warns you when a pull request lets AI coding agents do more.** It runs on GitHub, compares the repository before and after the pull request, and says what each changed setting opens.
 
 It is new. It was tested with made-up repositories.
 
@@ -44,6 +44,8 @@ If the check can't run, it fails and says what to fix. It never passes without l
 
 ## What it can't see
 
+- **Risks that were already there.** It reports only what the pull request changes. [Scan the project](start.md) to see the rest.
+- **Anyone's own settings.** A teammate's computer can allow more than the repository does.
 - **Changes to itself.** A pull request can edit the workflow and remove this check. Look closely at changes in `.github`.
 - **Other folders.** It checks one folder. If agent settings change somewhere else, it lists the files but doesn't judge them. Add the step again with another `folder` to check more.
 - **Everything a scan misses.** That includes instructions in files such as `CLAUDE.md` and `AGENTS.md`, and what plugins and skills add. [More about the gaps](limits.md)

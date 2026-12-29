@@ -1,11 +1,11 @@
 # Privacy
 
-TraceGuard has no account, no telemetry and no history. It sends nothing anywhere.
+**It reads settings on your computer and sends nothing anywhere.** There is no account, no telemetry and no history.
 
 ## What it reads
 
 - **Claude Code:** its settings in your home folder and the project, `~/.claude.json`, `.mcp.json`, and settings installed by your organisation
-- **Codex:** `config.toml`, rules and `hooks.json` in your home folder and the project, and settings installed by your organisation
+- **Codex:** `config.toml` and rules in your home folder and the project, the project's `hooks.json`, and settings installed by your organisation
 - **Antigravity CLI:** `~/.gemini/antigravity-cli/settings.json`, its MCP servers and saved rules in `~/.gemini/config`, and the MCP servers and hooks in the project's `.agents` folder
 
 If the project is part of a larger repository, it also checks the folders above it, up to the top of the repository.
@@ -25,8 +25,8 @@ It answers only this computer, on a random port, with a new key each time. It re
 
 ## The pull request check
 
-This optional check runs on GitHub, not on your computer. It downloads two packages and writes temporary files there. [What it does](pull-requests.md#what-it-does-on-github)
+This optional check runs only if you add it. It works on GitHub, not on your computer. It downloads two packages and writes temporary files there. [What it does](pull-requests.md#what-it-does-on-github)
 
 ## Sharing a report
 
-Secrets are hidden, but a report still shows file paths, server names and permission rules. Look through it before you share it. That includes a report you saved to [see what changed](using.md#see-what-changed). If you use the [agent skill](skill.md), the company that runs your AI sees the report too.
+Secrets are hidden, but a report still shows file paths, server names and permission rules. Look through it before you share it. That includes a report you saved to [see what changed](fix.md#check-that-it-worked). If you use the [agent skill](skill.md), the company that runs your AI sees the report too.

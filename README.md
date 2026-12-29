@@ -1,65 +1,61 @@
 # TraceGuard
 
-**See what your AI coding agents can access.**
+**See what your AI coding agents can do without asking you.**
 
-TraceGuard reads the settings of Claude Code, Codex and Antigravity CLI, then tells you in plain words what they can do without asking you. It is free, open source and runs only on your computer.
+TraceGuard reads the settings of Claude Code, Codex and Antigravity CLI and explains them in plain words, with a fix you can copy for each risk. It is free, open source and runs only on your computer.
 
 ![A TraceGuard report on made-up settings](docs/report.png)
 
 <sub>Real screen, made-up settings.</sub>
 
+- **It only reads.** It never changes your settings.
+- **Nothing is sent anywhere.** No account, no telemetry.
+- **Secret values stay hidden.** It never opens `.env` files or private keys. It only checks that they exist.
+- **It doesn't block anything.** It shows you what is allowed. An empty report doesn't mean there is no risk.
+
 ## Quick start
 
-You need [Node](https://nodejs.org) 22 or later. TraceGuard isn't on npm yet, so build it from here:
+You need [Git](https://git-scm.com) and [Node](https://nodejs.org) 22 or later. Run these one at a time:
 
 ```sh
 git clone https://github.com/Impto-dev/traceguard-cli
 cd traceguard-cli
 npm ci
 npm run build
+npm link
 ```
 
-Then scan a project:
+Then scan a project where you use an agent:
 
 ```sh
-node dist/cli.js scan --project path/to/your/project
+traceguard-cli scan --project path/to/your/project
 ```
 
-It prints a report and opens a dashboard in your browser. Press Ctrl+C to stop.
+It prints a report and opens it in your browser. Press Ctrl+C to stop.
 
-| Option | What it does |
+If `npm link` fails, stay in this folder and type `node dist/cli.js` instead of `traceguard-cli`. TraceGuard isn't on npm yet, so don't use `npx`. [More help](docs/start.md#if-something-goes-wrong)
+
+**Don't want a terminal?** [Download the version you open with a double-click](docs/app.md) for Windows, macOS or Linux. It isn't signed, so your computer will warn you, and it may be blocked.
+
+## What to read next
+
+| You want to | Read |
 |---|---|
-| `--project <path>` | Chooses the folder to scan. The default is the current folder. |
-| `--no-open` | Prints the report only. The default when output isn't a terminal. |
-| `--json` | Prints only JSON, with a `schemaVersion`. |
-
-To see what changed since an earlier scan, open **What changed** in the dashboard or use [`compare`](docs/using.md#see-what-changed).
-
-[Using TraceGuard](docs/using.md) covers the report, the fixes and the JSON.
-
-## Use it without a terminal
-
-There is also a version you open with a double-click: pick a project and see the same report. It needs no Node, npm or commands. [Download it](https://github.com/Impto-dev/traceguard-cli/releases/latest) for Windows, macOS or Linux.
-
-- **It isn't signed.** Windows says "Windows protected your PC", and macOS says it can't check the app. Smart App Control on Windows may block it completely. Don't turn off your computer's security to run it.
-- **Only Windows was tried on a real computer.** The macOS and Linux versions are new and untested by hand.
-
-[More about this version](docs/app.md)
-
-## Check pull requests
-
-A [GitHub check](docs/pull-requests.md) shows when a pull request lets agents do more, with a note on the changed line. It is new, and needs only read access to your code.
-
-## Ask your agent
-
-The [audit skill](docs/skill.md) lets you ask Claude Code or Codex "what can my agents access?". It asks before scanning, then explains the risks in plain words. The company that runs your AI will see the report, with secret values hidden.
+| Know what the report means | [Understand your report](docs/report.md) |
+| Fix something | [Fix a risk](docs/fix.md) |
+| Know more about your agent | [Claude Code](docs/claude-code.md) · [Codex](docs/codex.md) · [Antigravity CLI](docs/antigravity.md) |
+| Check pull requests on GitHub | [Check pull requests](docs/pull-requests.md) |
+| Use it with your team | [For teams](docs/teams.md) |
+| Let your agent run the scan | [The agent skill](docs/skill.md) |
+| Know what it reads | [Privacy](docs/privacy.md) |
+| Ask something else | [Common questions](docs/questions.md) |
 
 ## What it looks for
 
 | Risk | What the agent or its settings allow |
 |---|---|
-| **High** | Reading secrets, reading untrusted content and sending data out |
-| **High** | Running any shell command without asking |
+| **High** | Reading secrets and opening any website, which together can leak a key |
+| **High** | Running any command without asking |
 | **High** | Working with approvals and the sandbox both off |
 | **High** | A token written directly in an MCP config |
 | Medium | A project file that grants access or adds hooks |
@@ -67,20 +63,7 @@ The [audit skill](docs/skill.md) lets you ask Claude Code or Codex "what can my 
 | Medium | Reading `.env`, SSH keys or cloud credentials |
 | Medium | Writing outside the project |
 
-Each finding names the file and line, and suggests a fix. [More about each risk](docs/risks.md)
-
-## Your files and privacy
-
-- **Read-only.** It never changes your settings, and a scan writes no files.
-- **Secrets stay hidden.** It shows only a secret's type, file and line. It never opens `.env` files, private keys, cloud credentials or Codex's `auth.json`. It only checks that they exist.
-- **Nothing is sent anywhere.** The dashboard answers only this computer, on a random port, with a new key each time.
-- **Nothing it finds is run.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
-
-[More about privacy](docs/privacy.md)
-
 ## What it can't see
-
-TraceGuard gives you visibility. It doesn't block anything, and an empty report doesn't mean there is no risk. It can't see:
 
 - Flags you start an agent with, such as `--dangerously-skip-permissions` or `--yolo`
 - Choices made during a session, such as approving one command
@@ -88,11 +71,11 @@ TraceGuard gives you visibility. It doesn't block anything, and an empty report 
 - What plugins, skills and connected apps add
 - What an MCP server does with its access
 
-[More about the gaps](docs/limits.md), and what "Can't tell" and "best guess" mean.
+[All the gaps](docs/limits.md)
 
 ## Where it works
 
-The tests pass on Windows, macOS and Linux. So far, only Windows has been tried on a real computer.
+The tests pass on Windows, macOS and Linux. So far, only Windows has been tried by hand on a real computer.
 
 ## Contributing
 

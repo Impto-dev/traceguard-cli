@@ -25,7 +25,21 @@ The files aren't signed, because signing costs money. Your computer can't tell w
 - **Windows** says "Windows protected your PC". If you trust where the file came from, choose **More info**, then **Run anyway**. If Smart App Control is on, Windows may block the file, and there is no way to allow just this one.
 - **macOS** says Apple can't check the app for malicious software. If you trust where it came from, open System Settings, then Privacy & Security, and choose **Open Anyway**.
 
-Don't turn off your computer's security to run TraceGuard. If it is blocked, use the [command line version](using.md) instead.
+Don't turn off your computer's security to run TraceGuard. If it is blocked, use the [command line version](start.md) instead.
+
+### Check your download
+
+This shows whether your file is the one we published. It doesn't prove that the file is safe.
+
+Run the line for your system in the folder with the file:
+
+| System | Command |
+|---|---|
+| Windows, in PowerShell | `Get-FileHash TraceGuard.exe` |
+| macOS | `shasum -a 256 TraceGuard-mac.zip` |
+| Linux | `sha256sum TraceGuard-linux.tar.gz` |
+
+Compare the long code with the one under "Check your download" on the [release page](https://github.com/Impto-dev/traceguard-cli/releases/latest). Capital letters don't matter. If they differ, don't open the file.
 
 ## Pick a project
 
@@ -35,7 +49,7 @@ A project isn't listed if its path looks like it holds a secret. You can still p
 
 ## See what changed
 
-Open **What changed** and choose **Save this report**. Your browser saves a file. Later, pick the same project, choose that file there, and see what each agent can do more or less than before. TraceGuard keeps no copy, so keep the file somewhere private.
+Open **What changed** and choose **Save this report**. Your browser saves a file. Later, pick the same project, choose that file there, and see what each agent can do more or less than before. TraceGuard keeps no copy, so keep the file somewhere private. [How to read your report](report.md)
 
 ## Stop it
 

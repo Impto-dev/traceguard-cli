@@ -17,4 +17,4 @@ A wrong answer about what an agent can access is a normal bug, so an [issue](htt
 
 ## Supported versions
 
-Only the newest code on `main` gets fixes for now.
+Only the newest code on `main` gets fixes for now. The downloads get them in the next release, so use the [latest one](https://github.com/Impto-dev/traceguard-cli/releases/latest).
