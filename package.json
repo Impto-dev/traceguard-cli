@@ -1,7 +1,7 @@
 {
   "name": "@traceguard/cli",
   "version": "0.3.4",
-  "description": "Shows what your AI coding agents can access. Read-only and local.",
+  "description": "See what Claude Code, Codex and Antigravity CLI can do on your computer without asking you. Read-only and local.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -32,12 +32,16 @@
     "check:app": "node scripts/check-app.mjs"
   },
   "keywords": [
-    "ai-agents",
+    "claude",
     "claude-code",
     "codex",
+    "antigravity",
+    "ai-agents",
     "permissions",
+    "security",
+    "audit",
     "mcp",
-    "visibility"
+    "cli"
   ],
   "devDependencies": {
     "@fontsource/public-sans": "^6.0.0",
