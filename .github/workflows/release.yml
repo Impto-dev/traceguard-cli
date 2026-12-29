@@ -1,0 +1,94 @@
+# Prepares a release. Nothing is public until a maintainer approves the npm package and publishes the draft.
+# npm trusts this file by its name, so renaming it stops releases.
+name: Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check that this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then echo "::error::Run this on main."; exit 1; fi
+          version=$(node -p "require('./package.json').version")
+          if ! grep -q "^<!-- Notes for $version\. " .github/release-notes.md; then echo "::error::Write the release notes for $version first."; exit 1; fi
+          # Only "not found" means the version is free. Any other answer stops the release.
+          npm=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@traceguard%2fcli/$version")
+          if [ "$npm" != 404 ]; then echo "::error::npm answered $npm for $version. It may be published already."; exit 1; fi
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq ".[].ref")
+          if grep -qx "refs/tags/v$version" <<< "$tags"; then echo "::error::The tag v$version already exists."; exit 1; fi
+  checks:
+    needs: ready
+    uses: ./.github/workflows/ci.yml
+  pack:
+    # Installs and builds here, so code from other packages never runs next to the permission to publish.
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - run: npm pack --pack-destination "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+  npm:
+    # Sends the package to npm's waiting area. A maintainer approves it on npmjs.com.
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: package
+      # Staging needs npm 11.15 or later.
+      - run: npx --yes npm@11.20.0 stage publish ./package/*.tgz --access public
+  draft:
+    # Makes a draft release that only maintainers can see. Publishing it adds the tag.
+    needs: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: TraceGuard*
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          node scripts/release-notes.mjs files > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "TraceGuard $version" --notes-file "$RUNNER_TEMP/notes.md" files/TraceGuard.exe files/TraceGuard-mac.zip files/TraceGuard-linux.tar.gz

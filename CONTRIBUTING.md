@@ -63,6 +63,17 @@ Each agent is one adapter in `src/adapters`.
 4. Add its id in `src/model.ts` and the adapter to the list in `src/scan.ts`. The risk rules and screens then work without changes.
 5. Add made-up settings to `test/samples.ts`, the exact access you expect to `test/expected.ts`, and fake secrets to `test/leaks.ts`.
 
+## Make a release
+
+This is for maintainers. Nothing is public until step 4.
+
+1. In a pull request, set the new version in `package.json`, `package-lock.json`, `src/version.ts`, `docs/pull-requests.md` and the bug form. Write what's new in `.github/release-notes.md`, then merge it.
+2. On GitHub, open **Actions > Release**, choose **Run workflow** and keep `main`. It runs every check, builds the files, sends the package to npm's waiting area and makes a draft release.
+3. Check the draft on the releases page.
+4. Approve the package under **Staged Packages** on npmjs.com, then publish the draft.
+
+If you change your mind, reject the package on npm and delete the draft.
+
 ## Be kind
 
 Be patient and respectful, and talk about the work, not the person. Maintainers may hide or remove comments that aren't.

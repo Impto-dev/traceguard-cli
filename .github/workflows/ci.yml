@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs these same checks first.
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -26,7 +28,7 @@ jobs:
       - run: npm run check
       - run: npm run check:package
   app:
-    # Builds the double-click version and starts it. The files are only for trying a build, not a release.
+    # Builds the double-click version and starts it. The release workflow uses these files.
     strategy:
       fail-fast: false
       matrix:
