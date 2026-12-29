@@ -1,5 +1,5 @@
 // Words shared by the terminal report and the page.
-import type { Grant } from './model.ts'
+import { TEMP_FOLDER, type Grant } from './model.ts'
 
 export const joinWords = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 export const GUESS = 'This access is a best guess. No setting says it for certain.'
@@ -11,6 +11,8 @@ export const LABELS: Record<string, string> = {
   'file:write:Project files': 'Edit project files',
   'file:read:Files outside the project': 'Read files outside the project',
   'file:write:Files outside the project': 'Edit files outside the project',
+  [`file:read:${TEMP_FOLDER}`]: 'Read the Windows temp folder',
+  [`file:write:${TEMP_FOLDER}`]: 'Edit the Windows temp folder',
   'command:run:Any shell command': 'Any shell command',
   'network:send:Any website': 'Any website',
   'network:read:Web search': 'Web search',

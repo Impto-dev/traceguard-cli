@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { dirname } from 'node:path'
 import { test } from 'node:test'
 import { antigravity } from '../src/adapters/antigravity.ts'
 import { grantProblems } from '../src/model.ts'
 import { lines } from './compare.ts'
-import { expected } from './expected.ts'
+import { expected, expectedTemp } from './expected.ts'
 import { ANTIGRAVITY, HOME, machine, PROJECT, samples, type Sample } from './samples.ts'
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
@@ -20,7 +21,7 @@ for (const name of ['antigravitySafe', 'antigravityRisky', 'antigravityAuto', 'a
   test(`${name}: exact grants, files and lines`, () => {
     for (const platform of ['linux', 'win32'] as const) {
       const { grants } = antigravity.scan(machine({ ...samples[name], platform }).context)
-      assert.deepEqual(lines(grants), lines(expected[name]), platform)
+      assert.deepEqual(lines(grants), lines([...expected[name], ...(platform === 'win32' ? expectedTemp(name) : [])]), platform)
       for (const g of grants) assert.deepEqual(grantProblems(g), [], g.id)
     }
   })
@@ -43,9 +44,9 @@ test('modes and presets', () => {
   assert.deepEqual(main(user({ agentMode: '', allowNonWorkspaceAccess: true })), ['ask', 'allow', 'ask', 'ask', 'ask'])
   assert.deepEqual(main(user({ agentMode: 'auto' })), ['allow', 'allow', 'unknown', 'unknown', 'ask'])
   assert.deepEqual(main(user({ toolPermission: 'always-proceed' })), ['allow', 'allow', 'allow', 'allow', 'allow'])
-  // Always-proceed inside the sandbox: commands stay in the project.
+  // Always-proceed inside the sandbox: commands are boxed in, but its file tools are not.
   const boxed = user({ agentMode: '', toolPermission: 'always-proceed', enableTerminalSandbox: true })
-  assert.deepEqual(main(boxed), ['allow', 'ask', 'ask', 'allow', 'allow'])
+  assert.deepEqual(main(boxed), ['allow', 'allow', 'allow', 'allow', 'allow'])
   assert.equal(row(boxed, 'Any shell command')!.sandboxed, true)
   assert.equal(scan(boxed).facts.unattended, null)
   assert.ok(scan(user({ toolPermission: 'always-proceed' })).facts.unattended)
@@ -66,8 +67,41 @@ test('deny beats ask, and ask beats allow', () => {
   assert.equal(decision(rules({ allow: ['command(git push)'], deny: ['command(gi)'] }), 'git push'), 'allow')
   assert.equal(decision(rules({ allow: ['command(git)'], ask: ['command(*)'] }), 'git'), 'ask')
   assert.equal(decision(rules({ allow: ['command(*)'], deny: ['command(*)'] }), MAIN[0]), 'deny')
-  assert.equal(decision(rules({ allow: ['command(*)'], ask: ['command(*)'] }, { toolPermission: 'always-proceed' }), MAIN[0]), 'ask')
   assert.equal(decision(rules({ allow: ['read_url(a.example.com)'], deny: ['read_url(example.com)', 'execute_url(*)'] }), 'a.example.com'), 'deny')
+})
+
+test('always-proceed skips ask rules, but not deny rules', () => {
+  const always = (permissions: object, more: object = {}) => rules(permissions, { toolPermission: 'always-proceed', ...more })
+  for (const more of [{}, { enableTerminalSandbox: true }]) {
+    const s = always({ ask: ['command(*)', 'command(hostname)', 'read_file(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)'] }, more)
+    assert.deepEqual(main(s), ['allow', 'allow', 'allow', 'allow', 'allow'])
+    assert.equal(decision(s, 'hostname'), 'allow')
+    assert.equal(decision(s, '.env'), 'allow')
+    assert.match(row(s, 'hostname')!.reason, /skips your ask rules/)
+    assert.ok(row(s, 'hostname')!.sources.some((x) => x.says === '"command(hostname)"'))
+  }
+  assert.equal(row(always({ ask: ['read_url(*)', 'execute_url(*)'] }, { enableTerminalSandbox: true }), MAIN[1])!.confidence, 'guessed', 'websites were not tried')
+  assert.equal(decision(always({ allow: ['command(*)'], ask: ['command(*)'] }), MAIN[0]), 'allow')
+  assert.equal(decision(always({ ask: ['command(*)'], deny: ['command(*)'] }), MAIN[0]), 'deny')
+  assert.equal(decision(always({ ask: ['read_file(.env)'], deny: ['read_file(.env)'] }, { enableTerminalSandbox: true }), '.env'), 'deny')
+  assert.equal(decision(rules({ ask: ['command(hostname)'] }, { toolPermission: 'request-review' }), 'hostname'), 'ask')
+})
+
+test('the Windows temp folder is open unless a rule or strict says otherwise', () => {
+  const TEMP = 'Windows temp folder'
+  const on = (permissions: object = {}, more: object = {}) => rules(permissions, more, { platform: 'win32' })
+  const temp = `%HOME%/AppData/Local/Temp`
+  assert.deepEqual([decision(on(), TEMP, 'read'), decision(on(), TEMP, 'write')], ['allow', 'allow'])
+  assert.equal(decision(on(), MAIN[2], 'write'), 'ask')
+  assert.equal(decision(rules({}), TEMP), null, 'only on Windows')
+  assert.equal(decision(on({ deny: [`read_file(${temp})`] }), TEMP, 'read'), 'deny')
+  assert.equal(decision(on({ ask: [`read_file(${temp})`] }), TEMP, 'read'), 'ask')
+  assert.equal(decision(on({}, { toolPermission: 'strict' }), TEMP, 'read'), 'ask')
+  // A project kept there is open too, .env included.
+  const { context } = machine(on())
+  const inside = antigravity.scan({ ...context, env: { TEMP: dirname(context.project) } }).grants
+  const at = (target: string, action: string) => inside.find((g) => g.target === target && g.action === action)!.decision
+  assert.deepEqual([at('Project files', 'write'), at('.env', 'read'), at(MAIN[2], 'write')], ['allow', 'allow', 'ask'])
 })
 
 test('file rules: whole folders, both kinds of path, and what one action says about the other', () => {
@@ -79,16 +113,22 @@ test('file rules: whole folders, both kinds of path, and what one action says ab
   assert.equal(decision(deny('read_file(%HOME%/.aws/cred)'), '~/.aws'), 'ask')
   assert.equal(decision(allow('write_file(%HOME%/.aws)'), '~/.aws'), 'allow', 'write brings read')
   assert.equal(decision(rules({ allow: ['write_file(src)'], deny: ['read_file(src)'] }), 'src', 'write'), 'deny', 'no read, no write')
-  assert.equal(decision(deny('write_file(.env)'), '.env'), 'unknown')
+  assert.equal(decision(deny('write_file(.env)'), '.env'), 'ask')
   assert.equal(decision(allow('read_file(*)'), '.env'), 'allow')
   assert.equal(decision(allow('write_file(*)'), MAIN[2], 'write'), 'allow')
 })
 
 test('"~" and patterns in a path are not trusted either way', () => {
-  for (const rule of ['read_file(~/.aws)', 'read_file(%HOME%/.aws/*)', 'read_file(%HOME%/**/credentials)']) {
-    assert.equal(decision(rules({ deny: [rule] }), '~/.aws'), 'unknown', rule)
+  for (const [rule, blocked] of [['read_file(~/.aws)', 'ask'], ['read_file(%HOME%/.aws/*)', 'ask'], ['read_file(%HOME%/**/credentials)', 'unknown']] as const) {
+    // The first two blocked nothing in the real tool, so nobody should count on them.
+    const row1 = row(rules({ deny: [rule] }), '~/.aws')!
+    assert.equal(row1.decision, blocked, rule)
+    if (blocked === 'ask') assert.match(row1.reason, /did nothing when tried/)
     assert.equal(decision(rules({ allow: [rule] }), '~/.aws'), 'unknown', rule)
   }
+  // A risk must not hide behind a rule that blocks nothing.
+  const open = rules({ deny: ['read_file(~/.aws)'] }, { toolPermission: 'always-proceed' })
+  assert.equal(decision(open, '~/.aws'), 'allow')
   // It makes no difference when the answer is the same without it.
   assert.equal(decision(rules({ deny: ['read_file(~/.aws)', 'read_file(%HOME%/.aws)'] }), '~/.aws'), 'deny')
 })

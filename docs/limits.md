@@ -15,10 +15,15 @@ It supports Claude Code, Codex and Antigravity CLI only.
 
 ## Antigravity CLI
 
-Support is new. It follows the official docs and was tested with made-up settings, not with the real tool.
+It follows the official docs, and was also tried in the real tool (1.6.4, on Windows only) with made-up settings.
 
 - With no mode set, the start mode depends on your account and computer, so much of the report says "Can't tell".
-- Its docs don't say when it asks before reading `.env`, so that says "Can't tell" too unless a rule covers it.
+- Some answers come from trying it, because the docs don't say:
+  - With `always-proceed`, `ask` rules are skipped, and its file tools can leave the project even with the sandbox on. `deny` rules still work. Websites and MCP tools weren't tried, so those are a best guess.
+  - It asks before reading `.env`.
+  - On Windows, it can read and edit the temp folder without asking.
+  - `~/folder` and `folder/*` in a path rule did nothing. Use the full folder path.
+- The screen where it asks wasn't tried.
 - `/permissions` can save rules in files whose format isn't documented. TraceGuard sees which kinds of rule are there, then says "best guess" or "Can't tell".
 - The Antigravity app and IDE keep their own rules, which TraceGuard doesn't read.
 

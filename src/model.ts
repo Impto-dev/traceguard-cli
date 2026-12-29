@@ -120,6 +120,9 @@ export interface Report {
   cannotSee: { agent: AgentId; text: Safe }[]
 }
 
+/** Its own row, because Antigravity CLI treats it as open. */
+export const TEMP_FOLDER = 'Windows temp folder'
+
 export const grantId = (agent: AgentId, kind: Kind, action: Action, target: string) => `${agent}:${kind}:${action}:${target}`
 
 /** Lists what is wrong with a grant. Empty means it fits the model. */

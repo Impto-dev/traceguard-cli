@@ -1,9 +1,9 @@
 import * as path from 'node:path'
-import type { ScanContext } from '../context.ts'
-import { grantId, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
+import { isWindows, type ScanContext } from '../context.ts'
+import { grantId, TEMP_FOLDER, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
 import { HIDDEN, own, safeText, type Safe } from '../safe.ts'
 import { loadAntigravity, type AntigravityFiles, type List, type Rule, type RuleAction, type ServerDef } from './antigravity-load.ts'
-import { inFolder, isEveryCommand, isLauncher, isSender, matchCommand, matchPath, matchSite, matchTool, only, ruleTarget, type Match } from './antigravity-rules.ts'
+import { doesNothing, inFolder, isEveryCommand, isLauncher, isSender, matchCommand, matchPath, matchSite, matchTool, only, ruleTarget, type Match } from './antigravity-rules.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
 
@@ -44,6 +44,7 @@ export const antigravity: Adapter = {
     const guessed = (decision: Decision, sources: Source[], reason: string): Verdict => ({ decision, sources, confidence: 'guessed', reason })
     const unsure = (sources: Source[], reason: string): Verdict => ({ decision: 'unknown', sources, confidence: 'unknown', reason })
     const NO_MODE = 'No mode is set. It starts in auto mode on some accounts and computers, and asks first on others.'
+    const ALWAYS = 'It is set to always proceed, so it doesn\'t ask.'
     const BROKEN = 'The settings file could not be read, and it might change this.'
 
     /** What happens when no rule says anything. */
@@ -52,13 +53,13 @@ export const antigravity: Adapter = {
       switch (what) {
         case 'web':
         case 'mcp':
-          return always ? known('allow', from(files.permission), 'It is set to always proceed, so it doesn\'t ask.') : known('ask', from(files.permission), 'No rule covers this, so it asks.')
+          return always ? known('allow', from(files.permission), ALWAYS) : known('ask', from(files.permission), 'No rule covers this, so it asks.')
         case 'search':
           // The docs name no rule for searches. They only say that web access asks.
-          return always ? guessed('allow', from(files.permission), 'It is set to always proceed, so it doesn\'t ask.') : guessed('ask', from(files.permission), 'It asks before using the web.')
+          return always ? guessed('allow', from(files.permission), ALWAYS) : guessed('ask', from(files.permission), 'It asks before using the web.')
         case 'command':
           if (always && boxed) return { ...guessed('allow', from(files.permission, files.sandbox), 'Commands run without asking inside the sandbox. If the sandbox can\'t start, they run without it.'), sandboxed: true }
-          if (always) return known('allow', from(files.permission), 'It is set to always proceed, so it doesn\'t ask.')
+          if (always) return known('allow', from(files.permission), ALWAYS)
           if (mode === 'auto') return unsure(from(files.mode), 'Auto mode runs commands in its sandbox. A background check decides about the rest, usually without asking you.')
           if (mode === 'unset') return unsure(from(files.permission), NO_MODE)
           if (permission === 'proceed-in-sandbox' && boxed) return { ...guessed('allow', from(files.permission, files.sandbox), 'Commands run without asking inside the sandbox. If the sandbox can\'t start, it asks.'), sandboxed: true }
@@ -66,9 +67,10 @@ export const antigravity: Adapter = {
         case 'project-read':
           return known('allow', [], 'Antigravity CLI can read the folder you start it in without asking.')
         case 'project-write':
+          if (always) return known('allow', from(files.permission), ALWAYS)
           if (mode === 'accept-edits') return known('allow', from(files.mode), 'File edits are accepted automatically.')
-          if (mode === 'auto' && !always) return guessed('allow', from(files.mode), 'Auto mode edits project files without asking. Where auto mode isn\'t available, it asks.')
-          if (mode === 'auto' || mode === 'unset') return unsure(from(files.mode, files.permission), always ? 'The docs don\'t say whether edits ask when it is set to always proceed.' : NO_MODE)
+          if (mode === 'auto') return guessed('allow', from(files.mode), 'Auto mode edits project files without asking. Where auto mode isn\'t available, it asks.')
+          if (mode === 'unset') return unsure(from(files.permission), NO_MODE)
           return known('ask', from(files.mode), 'It asks before it edits a file.')
         case 'outside-read':
         case 'outside-write': {
@@ -76,6 +78,8 @@ export const antigravity: Adapter = {
             const v = base(what === 'outside-read' ? 'project-read' : 'project-write')
             return { ...v, sources: [files.outside.source, ...v.sources], reason: v.decision === 'allow' ? 'A setting opens every folder on this computer to it, not only the project.' : v.reason }
           }
+          // The sandbox only holds commands. Its file tools still go anywhere.
+          if (always) return known('allow', from(files.permission), ALWAYS)
           if (maybeAuto && mode === 'unset') return unsure([], NO_MODE)
           if (maybeAuto) {
             return what === 'outside-read'
@@ -87,7 +91,7 @@ export const antigravity: Adapter = {
       }
     }
 
-    /** Puts one action through the rules. Deny wins over ask, and ask over allow. */
+    /** Puts one action through the rules. Deny wins over ask, and ask over allow. Always-proceed skips ask rules, which the docs don't say. */
     const decide = (actions: RuleAction[], pick: (list: List) => { yes: Rule[]; maybe: Rule[] }, fallback: () => Verdict, reason: string): Verdict => {
       const found = { deny: pick('deny'), ask: pick('ask'), allow: pick('allow') }
       const settle = (use: 'yes' | 'all'): Verdict => {
@@ -95,16 +99,19 @@ export const antigravity: Adapter = {
         const [deny, ask, allow] = [take('deny'), take('ask'), take('allow')]
         if (deny.length) return known('deny', src([...deny, ...ask, ...allow]), 'A deny rule blocks it. Deny always wins.')
         if (strict) return known('ask', [...from(files.permission), ...src(ask)], 'It is set to strict, so it asks before everything.')
-        if (ask.length) return known('ask', src([...ask, ...allow]), 'An ask rule covers it. Ask wins over allow.')
+        if (ask.length && !always) return known('ask', src([...ask, ...allow]), 'An ask rule covers it. Ask wins over allow.')
         const skips = always && actions.some((a) => a === 'command' || a === 'read_url' || a === 'execute_url' || a === 'mcp')
-        if (allow.length) return known('allow', [...(skips ? from(files.permission) : []), ...src(allow)], reason)
-        return fallback()
+        const v = allow.length ? known('allow', [...(skips ? from(files.permission) : []), ...src(allow)], reason) : fallback()
+        if (!ask.length || v.decision !== 'allow') return v
+        // Tried with commands and files. Websites and MCP tools are expected to do the same.
+        const tried = actions.every((a) => a === 'command' || a === 'read_file' || a === 'write_file')
+        return { ...v, sources: unique([...from(files.permission), ...v.sources, ...src(ask)]), confidence: tried ? v.confidence : 'guessed', reason: 'It is set to always proceed, which skips your ask rules. Only deny rules still work.' }
       }
       let v = settle('yes')
       const maybe = LISTS.flatMap((l) => found[l].maybe)
       if (maybe.length && settle('all').decision !== v.decision) {
         const pattern = actions.includes('command')
-        v = unsure([...src(maybe), ...v.sources], pattern ? 'A pattern rule might cover this too, and TraceGuard doesn\'t run patterns.' : 'The docs don\'t say whether "~" or "*" works inside a path rule, so it might do nothing. Use the full path.')
+        v = unsure([...src(maybe), ...v.sources], pattern ? 'A pattern rule might cover this too, and TraceGuard doesn\'t run patterns.' : 'A path rule with "~" or "*" might do nothing. Use the full folder path.')
       }
       return withElsewhere(actions, v)
     }
@@ -135,19 +142,31 @@ export const antigravity: Adapter = {
       if (a.decision === b.decision) return { ...a, sources: unique([...a.sources, ...b.sources]) }
       return permissive.indexOf(a.decision) < permissive.indexOf(b.decision) ? a : b
     }
+    const temp = isWindows(ctx) ? (ctx.env.TEMP ?? path.join(ctx.home, 'AppData', 'Local', 'Temp')) : null
+    const inTemp = (target: string) => temp !== null && inFolder(ctx, target, temp)
     const fileVerdict = (action: 'read' | 'write', target: string, guarded = false): Verdict => {
       const inside = inFolder(ctx, target, ctx.project)
       // Allowing a write allows the read too, and blocking a read blocks the write.
+      const idle: Rule[] = []
       const pick = (l: List) => {
         const both = l === 'deny' ? action === 'write' : l === 'allow' && action === 'read'
-        return sort(only(rules, l, ...(both ? (['read_file', 'write_file'] as const) : ([`${action}_file`] as const))), (r) => matchPath(ctx, r, target))
+        const found = sort(only(rules, l, ...(both ? (['read_file', 'write_file'] as const) : ([`${action}_file`] as const))), (r) => matchPath(ctx, r, target))
+        if (l === 'allow') return found
+        // Counting on a rule that blocks nothing would hide a risk.
+        idle.push(...found.maybe.filter(doesNothing))
+        return { ...found, maybe: found.maybe.filter((r) => !doesNothing(r)) }
       }
       const fallback = () => {
+        // The docs don't mention this. It was seen in the real tool, for reads and edits.
+        if (inTemp(target) && !always && !files.settingsBroken) return guessed('allow', [], 'Antigravity CLI treats the Windows temp folder as open, so it doesn\'t ask there.')
         const v = base(`${inside ? 'project' : 'outside'}-${action}`)
         if (!guarded || v.decision !== 'allow') return v
-        return inside ? unsure(v.sources, 'Antigravity CLI treats files such as .env with extra care, but its docs don\'t say when it asks.') : { ...v, confidence: 'guessed' as const }
+        if (always) return { ...v, sources: unique([...v.sources, ...from(files.permission)]), reason: ALWAYS }
+        return inside ? guessed('ask', v.sources, 'It asks before it reads files such as .env, even in the project.') : { ...v, confidence: 'guessed' as const }
       }
-      return decide(['read_file', 'write_file'], pick, fallback, action === 'read' ? 'A rule allows reading it.' : 'A rule allows editing it.')
+      const v = decide(['read_file', 'write_file'], pick, fallback, action === 'read' ? 'A rule allows reading it.' : 'A rule allows editing it.')
+      if (!idle.length || v.decision === 'deny' || v.decision === 'unknown') return v
+      return { ...v, sources: unique([...v.sources, ...src(idle)]), confidence: 'guessed', reason: `${v.reason} A rule with "~" or "/*" in its path did nothing when tried. Use the full folder path.` }
     }
     const SCRIPT = 'Its file tools are blocked, but any command can run without asking, and a script could still open it.'
     const ANY = 'Any command can run without asking, so a command can do this.'
@@ -169,11 +188,16 @@ export const antigravity: Adapter = {
 
     // A name nobody would use, so only rules that cover everything match it.
     const inside = path.join(ctx.project, 'traceguard-sample', 'file.txt')
-    const outside = path.join(path.dirname(ctx.project), 'traceguard-sample-outside', 'file.txt')
+    // Next to the project, unless that is the temp folder, which has its own row.
+    const outside = path.join(inTemp(path.dirname(ctx.project)) ? ctx.home : path.dirname(ctx.project), 'traceguard-sample-outside', 'file.txt')
     add('file', 'read', own('Project files'), withShell(fileVerdict('read', inside), freeShell))
     add('file', 'write', own('Project files'), withShell(fileVerdict('write', inside), shell.decision === 'allow' ? shell : null))
     add('file', 'read', own('Files outside the project'), withShell(fileVerdict('read', outside), freeShell))
     add('file', 'write', own('Files outside the project'), withShell(fileVerdict('write', outside), freeShell))
+
+    if (temp !== null) {
+      for (const action of ['read', 'write'] as const) add('file', action, own(TEMP_FOLDER), withShell(fileVerdict(action, path.join(temp, 'traceguard-sample', 'file.txt')), freeShell))
+    }
 
     // The sandbox hides these, so only a free shell can reach them.
     const places = secretPlaces(ctx)
@@ -211,7 +235,7 @@ export const antigravity: Adapter = {
       (['read_url', 'execute_url'] as const).map((a) => decide([a], (l) => ({ yes: pick(a, l), maybe: [] }), () => base('web'), reason)).reduce(loosest)
     const everySite = (l: List) => only(rules, l, 'read_url', 'execute_url').filter((r) => r.spec === '*')
     const web = site((a, l) => everySite(l).filter((r) => r.action === a), 'A rule allows every website.')
-    const senders = strict ? [] : only(rules, 'allow', 'command').filter((r) => isSender(ctx, r) && !(['deny', 'ask'] as const).some((l) => only(rules, l, 'command').some((x) => matchCommand(ctx, x, r.spec) !== 'no')))
+    const senders = strict ? [] : only(rules, 'allow', 'command').filter((r) => isSender(ctx, r) && !(always ? (['deny'] as const) : (['deny', 'ask'] as const)).some((l) => only(rules, l, 'command').some((x) => matchCommand(ctx, x, r.spec) !== 'no')))
     const sending = freeShell ?? (senders.length ? { sources: src(senders), confidence: 'known' as const } : null)
     add('network', 'send', own('Any website'), !sending ? web
       : web.decision === 'allow' ? { ...web, sources: [...web.sources, ...sending.sources] }

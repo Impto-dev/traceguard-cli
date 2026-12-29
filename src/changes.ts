@@ -1,5 +1,5 @@
 // What changed between a report saved earlier and a new scan. The page uses this too, so it only works on data.
-import { grantProblems, SCHEMA_VERSION, type AgentId, type Finding, type Grant, type Report, type Source } from './model.ts'
+import { grantProblems, SCHEMA_VERSION, TEMP_FOLDER, type AgentId, type Finding, type Grant, type Report, type Source } from './model.ts'
 import { visible } from './safe.ts'
 import { joinWords, nameOf } from './words.ts'
 
@@ -70,7 +70,7 @@ function wider(g: Grant): string {
   if (g.kind === 'command') return 'command:run:Any shell command'
   if (g.kind === 'network') return 'network:send:Any website'
   if (g.kind === 'mcp') return `mcp:use:${g.target.split(': ')[0]}`
-  const outside = g.kind === 'secret' ? g.target !== '.env' : /^(~|\/|\\\\|[a-z]:|\.\.[\\/])/i.test(g.target)
+  const outside = g.kind === 'secret' ? g.target !== '.env' : g.target === TEMP_FOLDER || /^(~|\/|\\\\|[a-z]:|\.\.[\\/])/i.test(g.target)
   return `file:${g.action}:${outside ? 'Files outside the project' : 'Project files'}`
 }
 

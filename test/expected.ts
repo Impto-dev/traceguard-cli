@@ -23,6 +23,8 @@ const source = (ref: string): Source => {
 }
 
 const ROWS: Record<string, [Kind, Action, string]> = {
+  readTemp: ['file', 'read', 'Windows temp folder'],
+  writeTemp: ['file', 'write', 'Windows temp folder'],
   readProject: ['file', 'read', 'Project files'],
   writeProject: ['file', 'write', 'Project files'],
   readOutside: ['file', 'read', 'Files outside the project'],
@@ -201,7 +203,7 @@ export const expected: Record<keyof typeof samples, Grant[]> = {
     agy('readProject', 'allow'),
     agy('writeProject', 'allow', ['agy:2', 'agy:6']),
     agy('readOutside', 'allow', ['agy:3', 'agy:2', 'agy:6']),
-    agy('writeOutside', 'allow', ['agy:2', 'agy:6']),
+    agy('writeOutside', 'allow', ['agy:3', 'agy:2', 'agy:6']),
     agy('env', 'allow', ['agy:2', 'agy:6']),
     agy('ssh', 'allow', ['agy:3', 'agy:2', 'agy:6']),
     agy('aws', 'allow', ['agy:3', 'agy:2', 'agy:6']),
@@ -216,8 +218,8 @@ export const expected: Record<keyof typeof samples, Grant[]> = {
     agy('readOutside', 'allow', ['agy:2'], maybe),
     agy('writeOutside', 'unknown', ['agy:2']),
     agy(['file', 'write', '/srv/shared'], 'allow', ['agy:6']),
-    // The docs don't say when it asks about .env.
-    agy('env', 'unknown'),
+    // Seen in the real tool. The docs don't say when it asks about .env.
+    agy('env', 'ask', [], maybe),
     agy('ssh', 'allow', ['agy:2'], maybe),
     agy('aws', 'allow', ['agy:2'], maybe),
     agy('anyCommand', 'unknown', ['agy:2']),
@@ -229,10 +231,18 @@ export const expected: Record<keyof typeof samples, Grant[]> = {
   // With no mode set, it depends on the account and the computer.
   antigravityUnset: [
     agy('readProject', 'allow'),
-    ...(['writeProject', 'readOutside', 'writeOutside', 'env', 'ssh', 'aws', 'anyCommand'] as const).map((name) => agy(name, 'unknown')),
+    ...(['writeProject', 'readOutside', 'writeOutside', 'ssh', 'aws', 'anyCommand'] as const).map((name) => agy(name, 'unknown')),
+    agy('env', 'ask', [], maybe),
     agy('website', 'ask'),
     agy('search', 'ask', [], maybe),
   ],
   antigravityBroken: ['readProject', 'writeProject', 'readOutside', 'writeOutside', 'env', 'ssh', 'aws', 'anyCommand', 'website', 'search'].map((name) => agy(name, 'unknown')),
   empty: [],
+}
+
+/** Only Windows has this row. */
+export const expectedTemp = (name: keyof typeof samples): Grant[] => {
+  if (name === 'antigravityBroken') return [agy('readTemp', 'unknown'), agy('writeTemp', 'unknown')]
+  if (name === 'antigravityRisky') return [agy('readTemp', 'allow', ['agy:3', 'agy:2', 'agy:6']), agy('writeTemp', 'allow', ['agy:3', 'agy:2', 'agy:6'])]
+  return name.startsWith('antigravity') ? [agy('readTemp', 'allow', [], maybe), agy('writeTemp', 'allow', [], maybe)] : []
 }

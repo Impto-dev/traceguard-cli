@@ -73,8 +73,8 @@ export async function main(world: World): Promise<number> {
     world.err("TraceGuard can't scan that project: the folder doesn't exist or can't be opened.\n")
     return 1
   }
-  const { CLAUDE_CONFIG_DIR, CODEX_HOME, APPDATA } = world.env
-  const context: ScanContext = { home: world.home, project, platform: world.platform, env: { CLAUDE_CONFIG_DIR, CODEX_HOME, APPDATA }, system: world.system, reader }
+  const { CLAUDE_CONFIG_DIR, CODEX_HOME, APPDATA, TEMP } = world.env
+  const context: ScanContext = { home: world.home, project, platform: world.platform, env: { CLAUDE_CONFIG_DIR, CODEX_HOME, APPDATA, TEMP }, system: world.system, reader }
   const run = () => scan(context)
   const look = { colour: world.terminal && !world.env.NO_COLOR, width: world.width }
   if (command === 'compare') {
