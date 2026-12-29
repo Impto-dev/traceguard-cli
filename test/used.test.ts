@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { readClaudeSessions, sessionFolder } from '../src/adapters/claude-sessions.ts'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { readClaudeSessions, sessionFolder, type Use } from '../src/adapters/claude-sessions.ts'
 import { programsIn, splitCommand } from '../src/commands.ts'
 import { main } from '../src/main.ts'
 import type { UsedRow } from '../src/model.ts'
@@ -476,4 +478,32 @@ test('a small file cannot use up the memory or the time', () => {
   // Calls without an answer are handled at the end, and the time limit holds there too.
   const left = read((p) => one(p, Array.from({ length: 250 }, (_, i) => call(i, 'WebSearch', {}))), 1000, 50)
   assert.ok(left.blind && left.uses > 0 && left.uses < 50, `${left.uses}`)
+})
+
+test('a line with too many parts is not parsed, and long text is', () => {
+  const m = withRules(['WebSearch'])
+  const line = (content: unknown) => `${JSON.stringify({ type: 'user', cwd: m.context.project, timestamp: ago(1), message: { content } })}\n`
+  const unknown = (extra: string) => {
+    save(m, 'a.jsonl', lines(m.context.project, []) + extra)
+    return usedOf(m).unknown
+  }
+  assert.equal(unknown(line('[,{\\"'.repeat(1_000_000))), 0)
+  assert.equal(unknown(line(Array(700_000).fill([]))), 1)
+})
+
+test('many repeated or long calls keep little in memory', () => {
+  const m = withRules(['Bash(git status)'])
+  const p = m.context.project
+  save(m, 'a.jsonl', lines(p, Array.from({ length: 300 }, () => ({ name: 'Monitor', input: { command: 'ls;'.repeat(3300) } }))))
+  save(m, 'b.jsonl', lines(p, Array.from({ length: 80 }, (_, i) => ({ name: 'SlashCommand', input: { command: `/mcp__notes__pdf${i} ${'x'.repeat(1024 * 1024)}` }, answered: false }))))
+  setFlagsFromString('--expose-gc')
+  const gc = runInNewContext('gc') as () => void
+  const kept: Use[] = []
+  gc()
+  const before = process.memoryUsage().heapUsed
+  readClaudeSessions(m.context, new Date(ago(30)), NOW, (use) => use.kind === 'mcp' && kept.push(use))
+  gc()
+  assert.equal(kept.length, 80)
+  assert.ok(process.memoryUsage().heapUsed - before < 20 * 1024 * 1024)
+  assert.equal(usedOf(m).sessions, 2)
 })

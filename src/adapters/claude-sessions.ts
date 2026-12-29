@@ -38,6 +38,10 @@ const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
 const MOST_HELD = 64 * 1024 * 1024
 /** What remembering anything costs, however short it is. */
 const ENTRY = 100
+/** A line this long is checked before it is parsed. */
+const LONG_LINE = 1024 * 1024
+/** Lists, objects and commas in one line. Each costs far more memory than it takes in the file. */
+const MOST_PARTS = 500_000
 /** More files than this in one call is not real. */
 const MOST_FILES = 1000
 /** In milliseconds. Whatever is in the files, reading them ends soon after this. */
@@ -234,6 +238,7 @@ function* entries(lines: Iterable<Line>): Generator<{ value?: Json; broken?: tru
     }
     let value: unknown
     try {
+      if (line.length > LONG_LINE && tooManyParts(line)) throw new SyntaxError()
       value = JSON.parse(line)
     } catch {
       yield { broken: true }
@@ -246,6 +251,28 @@ function* entries(lines: Iterable<Line>): Generator<{ value?: Json; broken?: tru
     else if (isObject(value.message) && value.type !== 'api-request-blob') yield { broken: true }
     else yield {}
   }
+}
+
+/** Text can hold any number of brackets, so only those outside it count. */
+function tooManyParts(line: string): boolean {
+  let parts = 0
+  for (let i = 0; i < line.length; i++) {
+    const c = line.charCodeAt(i)
+    if (c === 34) {
+      // To the end of the text. A quote after an odd number of backslashes is still inside.
+      for (let end = i; ; ) {
+        end = line.indexOf('"', end + 1)
+        if (end === -1) return false
+        let slashes = 0
+        while (line.charCodeAt(end - 1 - slashes) === 92) slashes++
+        if (slashes % 2 === 0) {
+          i = end
+          break
+        }
+      }
+    } else if ((c === 44 || c === 91 || c === 123) && ++parts > MOST_PARTS) return true
+  }
+  return false
 }
 
 const AGENT_PARTS = new Set(['text', 'thinking', 'redacted_thinking', 'tool_use'])
@@ -275,8 +302,10 @@ function usesOf(name: string, input: Json, cwd: string): Use[] | undefined {
     return files.map((f) => ({ kind: 'read', path: path.resolve(cwd, f!) }))
   }
   if (name === 'Skill' || name === 'SlashCommand') {
-    const skill = (text(input.skill) ?? text(input.command))?.slice(0, LONGEST_PATH).replace(/^\//, '').split(/\s/)[0]
-    if (!skill) return undefined
+    const [part] = (text(input.skill) ?? text(input.command))?.slice(0, LONGEST_PATH).replace(/^\//, '').split(/\s/) ?? []
+    if (!part) return undefined
+    // A part of a text keeps all of it in memory, so make a copy.
+    const skill = Buffer.from(part).toString()
     // "docs:pdf" can come from a plugin or from an MCP server called docs.
     const server = skill.startsWith('mcp__') ? skill : skill.includes(':') ? `mcp__${skill.split(':')[0]}__` : null
     // A skill can run commands that a rule allows, in either shell.

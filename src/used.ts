@@ -23,7 +23,7 @@ function usedBy(ctx: ScanContext, scan: AgentScan, now: Date): Used {
   const seen = new Map<string, { times: number; last: Date }>()
   const maybe = new Set<string>()
   const programs = { Bash: new Set<Safe>(), PowerShell: new Set<Safe>() }
-  const doubtful: [keyof typeof programs, Safe][] = []
+  const doubtful = { Bash: new Set<Safe>(), PowerShell: new Set<Safe>() }
   let commands = 0
   let anyCommand = false
   let certain = true
@@ -41,11 +41,11 @@ function usedBy(ctx: ScanContext, scan: AgentScan, now: Date): Used {
     if (sure) commands++
     const names = use.text === null ? null : programsIn(use.text, use.tool)
     if (!names) return void (certain = false)
-    for (const name of names.sure) sure ? programs[use.tool].add(name) : doubtful.push([use.tool, name])
-    for (const name of names.maybe) doubtful.push([use.tool, name])
+    for (const name of names.sure) (sure ? programs : doubtful)[use.tool].add(name)
+    for (const name of names.maybe) doubtful[use.tool].add(name)
   })
   // A program that may not have run is fine to leave out only if it ran another time.
-  certain &&= !blind && doubtful.every(([tool, name]) => programs[tool].has(name))
+  certain &&= !blind && (['Bash', 'PowerShell'] as const).every((tool) => [...doubtful[tool]].every((name) => programs[tool].has(name)))
   const narrow = commands > 0 && certain && programs.Bash.size + programs.PowerShell.size <= MOST_PROGRAMS
     ? usage.narrow({ Bash: [...programs.Bash].sort(), PowerShell: [...programs.PowerShell].sort() }) : null
 
