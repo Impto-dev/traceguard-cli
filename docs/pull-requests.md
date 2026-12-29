@@ -29,7 +29,7 @@ jobs:
 | Option | What it does |
 |---|---|
 | `folder` | Checks this folder, such as `apps/web`. The default is the top of the repository. |
-| `fail` | Set to `true` to fail the check when agents can do more, or when TraceGuard can't tell. The default only warns. |
+| `fail` | Set to `true` to fail the check when agents can do more, or when TraceGuard can't tell if they can. The default only warns. |
 
 Put options under `with:`, below the `uses:` line.
 

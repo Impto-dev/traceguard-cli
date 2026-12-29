@@ -148,3 +148,14 @@ test('saved reports: what is accepted, and what is refused without quoting it', 
   writeFileSync(join(root, '.env'), good)
   assert.match(readSaved(reader, join(root, '.env')) as string, /secret file/)
 })
+
+test('blocking a file while any command is allowed is never called more access', () => {
+  const a = claude({ allow: ['Bash(*)'] })
+  const b = claude({ allow: ['Bash(*)'], deny: ['Read(~/.ssh/**)'] })
+  assert.deepEqual(found(a, b, 'unclear'), ["Read ~/.ssh: allowed -> can't tell"])
+  assert.match(text(a, b), /^No extra access, but TraceGuard can't tell if there is less\.$/m)
+  // The other way round it might be more, so it still says so.
+  assert.match(text(b, a), /^Something changed, but TraceGuard can't tell if it gives more access\.$/m)
+  // Less access that is certain leads.
+  assert.match(text(claude({ allow: ['Bash(*)', 'WebSearch'] }), b), /^Claude Code can do less than before\.$/m)
+})

@@ -145,6 +145,9 @@ export function compare(before: Report, after: Report): Changes {
 
 /** New risks that the list of extra access doesn't already show. It only shows a risk for what is allowed now. */
 export const otherRisks = ({ access, newRisks }: Changes) => newRisks.filter((f) => !f.grants.some((id) => access.some((c) => c.direction === 'more' && c.now.state === 'allow' && c.grants.includes(id))))
+/** Not clear, but not more either: it was already fully allowed, or it is blocked or gone now. */
+export const notMore = ({ direction, was, now }: AccessChange) =>
+  direction === 'unclear' && ((was.state === 'allow' && !was.sandboxed) || now.state === 'deny' || now.state === 'none')
 /** What is shown under a change, so changes that would show the same share it. */
 export const marked = (c: AccessChange) => c.gone.length + c.added.length > 0
 export const shownCause = (c: AccessChange) => (marked(c) ? [c.gone, c.added] : [c.reason, c.sources])
@@ -158,8 +161,9 @@ export function summary({ before, after, access, newRisks, goneRisks }: Changes,
   const title = who('more') ? `${who('more')} can do more ${than}.`
     : newRisks.length > 0 ? `${newRisks.length === 1 ? '1 new risk' : `${newRisks.length} new risks`} ${since}.`
     : joined.length > 0 ? `${joinWords(joined.map((a) => a.name))} ${joined.length === 1 ? 'is' : 'are'} new here.`
-    : who('unclear') ? "Something changed, but TraceGuard can't tell if it gives more access."
+    : access.some((c) => c.direction === 'unclear' && !notMore(c)) ? "Something changed, but TraceGuard can't tell if it gives more access."
     : who('less') ? `${who('less')} can do less ${than}.`
+    : who('unclear') ? "No extra access, but TraceGuard can't tell if there is less."
     : goneRisks.length > 0 || left.length > 0 ? `Less to worry about ${than}.`
     : 'Nothing changed in the access TraceGuard can see.'
   return {

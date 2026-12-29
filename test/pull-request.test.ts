@@ -192,3 +192,12 @@ test('the start script works as GitHub runs it', () => {
   assert.match(crash.stdout, /could not finish the check/)
   assert.doesNotMatch(crash.stdout + crash.stderr, /hunter2/)
 })
+
+test('a pull request that only adds a block passes, even while any command is allowed', () => {
+  const [open, blocked] = [claude({ allow: ['Bash(*)'] }), claude({ allow: ['Bash(*)'], deny: ['Read(~/.ssh/**)'] })]
+  const { code, lines, page } = compareSides(open, blocked, { INPUT_FAIL: 'true' })
+  assert.deepEqual([code, lines], [0, ['TraceGuard found no extra access in this pull request.']])
+  assert.match(page, /This gives Claude Code no extra access, but TraceGuard can't tell if Claude Code can still do this\./)
+  // Taking the block out might give more, so it still needs a look.
+  assert.equal(compareSides(blocked, open, { INPUT_FAIL: 'true' }).code, 1)
+})
