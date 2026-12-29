@@ -1,5 +1,5 @@
-name: TraceGuard
-description: Shows when a pull request lets AI coding agents do more.
+name: TraceGuard agent access check
+description: Warns when a pull request lets Claude Code, Codex or Antigravity CLI do more.
 inputs:
   folder:
     description: The folder to check, from the top of the repository. The default is the top.
