@@ -9,10 +9,18 @@ import type { Line } from '../reader.ts'
 export type Use =
   /** `search` looks through everything below the path. `astray` means its pattern may lead elsewhere. */
   | { kind: 'read' | 'write'; path: string; search?: boolean; astray?: boolean }
-  | { kind: 'command'; tool: 'Bash' | 'PowerShell'; text: string }
+  /** Null when it may have run any command. */
+  | { kind: 'command'; tool: 'Bash' | 'PowerShell'; text: string | null }
   | { kind: 'site'; domain: string }
   | { kind: 'search' }
   | { kind: 'mcp'; name: string }
+
+interface Call {
+  uses: Use[]
+  at: Date
+  /** It worked, but that doesn't prove each of these happened. */
+  doubt: boolean
+}
 
 export interface SessionCount {
   sessions: number
@@ -28,6 +36,10 @@ const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
 
 /** Characters of calls to remember from one file while waiting for their answers. No real session comes close. */
 const MOST_HELD = 64 * 1024 * 1024
+/** What remembering anything costs, however short it is. */
+const ENTRY = 100
+/** More files than this in one call is not real. */
+const MOST_FILES = 1000
 /** In milliseconds. Whatever is in the files, reading them ends soon after this. */
 const MOST_TIME = 20_000
 /** No real path is longer. */
@@ -91,38 +103,47 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
     const read = ctx.reader.readSession(file)
     if (read.status !== 'ok') return unreadable()
 
-    // Two projects can share a folder name, so the first path inside decides, before anything is counted.
-    let start: string | null = null
-    let talked = false
-    let bad = 0
-    for (const { value, broken, lost } of entries(read.lines())) {
-      if (lost || late()) return unreadable()
-      if (broken) bad++
-      if (!value) continue
-      talked = true
-      if ((start = text(value.cwd))) break
-    }
-    if (!talked) {
-      // Some files hold no conversation. One that is all broken lines is a different matter.
-      while (bad-- > 0) strange()
-      return false
-    }
-    if (!start) return strange(), false
-    if (normal(ctx, start) !== normal(ctx, ctx.project)) return false
-
-    const waiting = new Map<string, { uses: Use[]; at: Date; doubt: boolean }>()
+    const waiting = new Map<string, Call>()
     /** Calls that were too old or already counted as unclear, so an answer to them is no surprise. */
     const passed = new Set<string>()
     const repeated = new Set<string>()
+    let ours = false
     let active = false
     let held = 0
-    for (const { value, broken, lost } of entries(read.lines())) {
-      if (lost || held > MOST_HELD || late()) {
+    let stopped = false
+    /** Checked before every step that a file could repeat without end. */
+    const stop = () => {
+      if (!stopped && (held > MOST_HELD || late())) {
+        stopped = true
         unreadable()
-        break
       }
+      return stopped
+    }
+    const hold = (...kept: (string | null)[]) => {
+      for (const k of kept) held += (k?.length ?? 0) + ENTRY
+    }
+    const report = ({ uses, at, doubt }: Call, sure: boolean) => {
+      for (const use of uses) {
+        if (stop()) return
+        onUse(use, at, sure && !doubt)
+      }
+    }
+    // The file is opened once, so what is checked here is what gets counted.
+    for (const { value, broken, lost } of entries(read.lines())) {
+      if (lost) {
+        stopped = true
+        unreadable()
+      }
+      if (stop()) break
       if (broken) strange()
       if (!value) continue
+      if (!ours) {
+        // Two projects can share a folder name, so the first path inside decides, before anything is counted.
+        const start = text(value.cwd)
+        if (!start || start.length > LONGEST_PATH) return strange(), false
+        if (normal(ctx, start) !== normal(ctx, ctx.project)) return false
+        ours = true
+      }
       const at = new Date(text(value.timestamp) ?? NaN)
       // A time that hasn't come yet can't be trusted.
       if (Number.isNaN(at.getTime()) || at.getTime() > now.getTime() + AN_HOUR) {
@@ -140,30 +161,35 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
       }
       if (early) {
         // Too old to count, but an answer to it can come later.
-        for (const part of parts) if (isObject(part) && part.type === 'tool_use' && typeof part.id === 'string') passed.add(part.id), (held += part.id.length)
+        for (const part of parts) {
+          if (stop()) break
+          if (isObject(part) && part.type === 'tool_use' && typeof part.id === 'string') passed.add(part.id), hold(part.id)
+        }
         continue
       }
       for (const part of parts) {
+        if (stop()) break
         const type = isObject(part) ? text(part.type) : null
         if (!isObject(part) || !type || !(byAgent ? AGENT_PARTS : USER_PARTS).has(type)) strange()
         else if (type === 'tool_use') {
           const id = text(part.id)
           const name = text(part.name)
-          const uses = name ? usesOf(name, isObject(part.input) ? part.input : {}, text(value.cwd) ?? ctx.project) : undefined
-          for (const u of uses ?? []) held += u.kind === 'command' ? u.text.length : u.kind === 'read' || u.kind === 'write' ? u.path.length : 0
-          held += id?.length ?? 0
+          const input = isObject(part.input) ? part.input : {}
+          const cwd = text(value.cwd) ?? ctx.project
+          const uses = name && cwd.length <= LONGEST_PATH ? usesOf(name, input, cwd) : undefined
+          hold(id, ...(uses ?? []).flatMap((u) => Object.values(u).filter((v) => typeof v === 'string')))
           const same = id ? waiting.get(id) : undefined
           // Two calls with one id: nobody can say which one the answer is for.
           if (id && (same || passed.has(id))) {
             strange()
             repeated.add(id)
             waiting.delete(id)
-            for (const use of same?.uses ?? []) onUse(use, same!.at, false)
+            if (same) report(same, false)
           }
           if (!id || !uses) {
             strange()
             if (id) passed.add(id)
-          } else waiting.set(id, { uses, at, doubt: name === 'SendUserFile' })
+          } else waiting.set(id, { uses, at, doubt: UNCLEAR.has(name!) || input.run_in_background === true })
         } else if (type === 'tool_result') {
           const id = text(part.tool_use_id)
           const call = id ? waiting.get(id) : undefined
@@ -179,15 +205,15 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
           // A call that failed may never have started.
           const sure = !repeated.has(id) && (decision === 'accept' || decision === null) && (part.is_error === false || part.is_error === undefined || part.is_error === null)
           if (!sure) count.unknown++
-          // Claude Code doesn't say which rule lets it send a file, so that proves nothing about one.
-          for (const use of call.uses) onUse(use, call.at, sure && !call.doubt)
+          report(call, sure)
         }
       }
     }
     // No answer was saved, so it may not have run.
-    for (const { uses, at } of waiting.values()) {
-      if (uses.length) count.unknown++
-      for (const use of uses) onUse(use, at, false)
+    for (const call of waiting.values()) {
+      if (stop()) break
+      if (call.uses.length) count.unknown++
+      report(call, false)
     }
     return active
   }
@@ -231,16 +257,31 @@ const WRITES: Record<string, string> = { Edit: 'file_path', Write: 'file_path', 
 const NO_ACCESS = new Set([
   'Agent', 'AskUserQuestion', 'BashOutput', 'CronCreate', 'CronDelete', 'CronList', 'EndConversation', 'EnterPlanMode', 'EnterWorktree', 'ExitPlanMode', 'ExitWorktree', 'KillBash', 'KillShell',
   'ListAgents', 'ListConnectors', 'ListPlugins', 'ListSkills', 'MarkChapter', 'PushNotification', 'ReadNotifications', 'ReportFindings', 'ScheduleWakeup',
-  'SearchMcpRegistry', 'SearchPlugins', 'SearchSkills', 'SendMessage', 'Skill', 'SlashCommand', 'StructuredOutput', 'SubagentHandback', 'SuggestConnectors', 'SuggestPluginInstall', 'SuggestSkills', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate', 'TodoRead', 'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'Workflow',
+  'SearchMcpRegistry', 'SearchPlugins', 'SearchSkills', 'SendMessage', 'StructuredOutput', 'SubagentHandback', 'SuggestConnectors', 'SuggestPluginInstall', 'SuggestSkills', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate', 'TodoRead', 'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'Workflow',
 ])
+
+/**
+ * An answer from these doesn't prove what happened. A skill's own commands are never saved. Monitor answers when its
+ * command starts, not when it ends. Claude Code doesn't say which rule lets it send a file.
+ */
+const UNCLEAR = new Set(['Monitor', 'SendUserFile', 'Skill', 'SlashCommand'])
 
 /** Empty for tools that need no access. Undefined for an unknown tool, or a known one in an unknown shape. */
 function usesOf(name: string, input: Json, cwd: string): Use[] | undefined {
   if (NO_ACCESS.has(name)) return []
   if (name === 'SendUserFile') {
-    const files = Array.isArray(input.files) ? input.files.map(text) : []
+    const files = Array.isArray(input.files) && input.files.length <= MOST_FILES ? input.files.map(text) : []
     if (files.length === 0 || !files.every((f) => f !== null && f.length <= LONGEST_PATH)) return undefined
     return files.map((f) => ({ kind: 'read', path: path.resolve(cwd, f!) }))
+  }
+  if (name === 'Skill' || name === 'SlashCommand') {
+    const skill = (text(input.skill) ?? text(input.command))?.slice(0, LONGEST_PATH).replace(/^\//, '').split(/\s/)[0]
+    if (!skill) return undefined
+    // "docs:pdf" can come from a plugin or from an MCP server called docs.
+    const server = skill.startsWith('mcp__') ? skill : skill.includes(':') ? `mcp__${skill.split(':')[0]}__` : null
+    // A skill can run commands that a rule allows, in either shell.
+    const any = (['Bash', 'PowerShell'] as const).map((tool): Use => ({ kind: 'command', tool, text: null }))
+    return server ? [...any, { kind: 'mcp', name: server }] : any
   }
   const use = useOf(name, input, cwd)
   return use && [use]

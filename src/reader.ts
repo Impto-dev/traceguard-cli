@@ -76,7 +76,7 @@ export class Reader {
     }
   }
 
-  /** The only way to open a past session. They can be huge, so this gives one line at a time and opens the file when you ask for the first. */
+  /** The only way to open a past session. They can be huge, so this gives one line at a time. */
   readSession(path: string, longest = MAX_BYTES): SessionResult {
     const found = this.#check(path, true)
     return found.status === 'ok' ? { status: 'ok', lines: () => this.#lines(found.real, longest) } : found
@@ -101,6 +101,8 @@ export class Reader {
       for (const piece of this.#fs.pieces(real)) {
         let from = 0
         for (let to; (to = piece.indexOf(10, from)) !== -1; from = to + 1) {
+          // Blank lines say nothing, and a file can have millions.
+          if (to === from && !size) continue
           add(piece.subarray(from, to))
           yield take()
         }

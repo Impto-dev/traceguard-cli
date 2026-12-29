@@ -404,7 +404,9 @@ test('Claude Code\'s own tools are known, and a file it sent is unclear', () => 
   const plain = answers(['WebSearch'], { name: 'SubagentHandback', input: { message: 'zebra' } }, { name: 'ListPlugins', input: {} })
   assert.deepEqual([plain.unknown, row(plain.rows, 'network:read:Web search')!.answer], [0, 'not-seen'])
   const monitor = answers(['Bash(git status)', 'Bash(npm test)'], { name: 'Monitor', input: { command: 'git status', description: 'zebra' } })
-  assert.equal(row(monitor.rows, 'command:run:git status')!.answer, 'used')
+  // It answers when the command starts, so nobody can say how far that got.
+  assert.equal(row(monitor.rows, 'command:run:git status')!.answer, 'unknown')
+  assert.equal(row(answers(['Bash(git status)'], bash('git status', { input: { command: 'git status', run_in_background: true } })).rows, 'command:run:git status')!.answer, 'unknown')
   assert.equal(row(monitor.rows, 'command:run:npm test')!.answer, 'not-seen')
   const sent = answers(['Read', 'WebSearch'], { name: 'SendUserFile', input: { files: ['a.txt', '.env'], status: 'normal' } })
   assert.equal(row(sent.rows, 'secret:read:.env')!.answer, 'unknown')
@@ -412,4 +414,66 @@ test('Claude Code\'s own tools are known, and a file it sent is unclear', () => 
   assert.equal(row(sent.rows, 'network:read:Web search')!.answer, 'not-seen')
   // A shape it doesn't know is never guessed.
   for (const call of [{ name: 'Monitor', input: { ws: 'zebra' } }, { name: 'SendUserFile', input: { files: 'a.txt' } }, { name: 'SendUserFile', input: { files: [1] } }]) assert.equal(row(answers(['WebSearch'], call).rows, 'network:read:Web search')!.answer, 'unknown')
+})
+
+test('a skill could have run any command, or used the server it came from', () => {
+  const more = { [`${PROJECT}/.mcp.json`]: json({ mcpServers: { docs: { url: 'https://a.example.com' }, notes: { url: 'https://b.example.com' } } }), [`${PROJECT}/.claude/settings.local.json`]: json({ enableAllProjectMcpServers: true }) }
+  const answers = (call: Call) => {
+    const m = withRules(['Bash(git status)', 'PowerShell(Get-Content *)', 'WebSearch', 'mcp__docs', 'mcp__notes'], more)
+    save(m, 'a.jsonl', lines(m.context.project, [call]))
+    const { rows } = usedOf(m)
+    return ['command:run:git status', 'command:run:PowerShell Get-Content *', 'mcp:use:docs', 'mcp:use:notes', 'network:read:Web search'].map((g) => row(rows, g)!.answer)
+  }
+  assert.deepEqual(answers({ name: 'Skill', input: { skill: 'zebra' } }), ['unknown', 'unknown', 'not-seen', 'not-seen', 'not-seen'])
+  for (const call of [{ name: 'Skill', input: { skill: 'docs:zebra' } }, { name: 'SlashCommand', input: { command: '/mcp__docs__zebra 1' } }]) assert.deepEqual(answers(call), ['unknown', 'unknown', 'unknown', 'not-seen', 'not-seen'])
+  assert.equal(answers({ name: 'Skill', input: { name: 'zebra' } })[4], 'unknown')
+})
+
+test('a session is opened once, so nobody can swap it after the check', () => {
+  const m = withRules(['WebSearch'])
+  save(m, 'a.jsonl', lines(m.context.project, [bash('ls')]))
+  let opened = 0
+  const real = guardedFs(m.root)
+  m.context.reader = new Reader({ ...real, pieces: (p) => (opened++, real.pieces(p)) })
+  assert.equal(usedOf(m).sessions, 1)
+  assert.equal(opened, 1)
+})
+
+test('a broken or oversized first line is never forgotten', () => {
+  for (const first of ['{"type":', `"${'x'.repeat(65 * 1024 * 1024)}"`]) {
+    const m = withRules(['WebSearch'])
+    save(m, 'a.jsonl', lines(m.context.project, []))
+    save(m, 'b.jsonl', `${first}\n${lines(`${m.context.project.slice(0, -4)}.app`, [])}`)
+    const used = usedOf(m)
+    assert.deepEqual([used.sessions, used.unknown, row(used.rows, 'network:read:Web search')!.answer], [1, 1, 'unknown'])
+  }
+})
+
+test('a small file cannot use up the memory or the time', () => {
+  const read = (text: (p: string) => string, time?: number, wait = 0) => {
+    const m = withRules(['WebSearch'])
+    save(m, 'a.jsonl', text(m.context.project))
+    let uses = 0
+    const start = performance.now()
+    const { blind } = readClaudeSessions(m.context, new Date(ago(30)), NOW, () => {
+      uses++
+      for (const end = performance.now() + wait; performance.now() < end; );
+    }, time)
+    return { blind, uses, took: performance.now() - start }
+  }
+  const one = (cwd: string, content: object[]) => `${JSON.stringify({ type: 'assistant', cwd, timestamp: ago(1), message: { content } })}\n`
+  const call = (i: number, name: string, input: object) => ({ type: 'tool_use', id: `t${i}`, name, input })
+  // Short names that turn into long paths.
+  const deep = 'd/'.repeat(2000)
+  assert.equal(read((p) => one(p, []) + one(deep, [call(0, 'SendUserFile', { files: Array(17_000).fill('a') })])).blind, true)
+  const many = read((p) => one(p, []) + one(deep, Array.from({ length: 50_000 }, (_, i) => call(i, 'Glob', {}))))
+  assert.ok(many.blind && many.uses === 0)
+  // Every kind of name counts, not only paths.
+  assert.equal(read((p) => Array.from({ length: 70 }, (_, i) => one(p, [call(i, `mcp__${i}${'x'.repeat(1024 * 1024)}`, {})])).join('')).blind, true)
+  // A folder that is mostly slashes was slow to compare.
+  const slashes = read(() => one(`/${'/'.repeat(182_000)}x`, []))
+  assert.ok(slashes.blind && slashes.took < 2000)
+  // Calls without an answer are handled at the end, and the time limit holds there too.
+  const left = read((p) => one(p, Array.from({ length: 250 }, (_, i) => call(i, 'WebSearch', {}))), 1000, 50)
+  assert.ok(left.blind && left.uses > 0 && left.uses < 50, `${left.uses}`)
 })

@@ -255,7 +255,7 @@ export const claude: Adapter = {
           const same = rules.allow.filter((r) => r.tool === tool && r.spec !== null && commandText(r.spec) === text)
           // Another rule that covers it too would keep it allowed.
           const wider = rules.allow.some((r) => r.tool === tool && !same.includes(r) && r.spec !== null && !r.hidden && coversCommand(r.spec, text))
-          track(id, (use) => use.kind === 'command' && use.tool === tool && ranUnder(text, use.text, tool, coversCommand), wider ? [] : same)
+          track(id, (use) => use.kind === 'command' && use.tool === tool && (use.text === null ? 'maybe' : ranUnder(text, use.text, tool, coversCommand)), wider ? [] : same)
         }
       }
     }

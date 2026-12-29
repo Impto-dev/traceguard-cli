@@ -39,7 +39,7 @@ function usedBy(ctx: ScanContext, scan: AgentScan, now: Date): Used {
     if (use.kind !== 'command') return
     anyCommand = true
     if (sure) commands++
-    const names = programsIn(use.text, use.tool)
+    const names = use.text === null ? null : programsIn(use.text, use.tool)
     if (!names) return void (certain = false)
     for (const name of names.sure) sure ? programs[use.tool].add(name) : doubtful.push([use.tool, name])
     for (const name of names.maybe) doubtful.push([use.tool, name])
