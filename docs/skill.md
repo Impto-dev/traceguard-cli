@@ -10,7 +10,7 @@ A skill is a set of instructions, not a lock. The agent's own permissions still 
 
 ## Install it
 
-1. [Install TraceGuard](using.md#install), including `npm link`.
+1. [Install TraceGuard](start.md#1-install-it), including `npm link`.
 2. Copy the folder `skills/audit-agent-access` from this repository to:
 
 | Agent | Folder |
