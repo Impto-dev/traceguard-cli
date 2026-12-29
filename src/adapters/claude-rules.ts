@@ -128,6 +128,12 @@ export function commandRules(set: RuleSet, list: List, tool: string, text: strin
   })
 }
 
+/** Does this command rule cover one real command? */
+export function coversCommand(spec: string, command: string): boolean {
+  const own = commandText(spec)
+  return glob(own).test(command) || (own.endsWith(' *') && !own.slice(0, -2).includes('*') && own.slice(0, -2) === command)
+}
+
 export function domainRules(set: RuleSet, list: List, domain: string): RuleEntry[] {
   return set[list].filter((e) => {
     if (!names(e, 'WebFetch', list)) return false

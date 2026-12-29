@@ -10,10 +10,16 @@
 
 If the project is part of a larger repository, it also checks the folders above it, up to the top of the repository.
 
+## Past sessions, only if you ask
+
+`scan --used` also reads past Claude Code sessions of the project you scan, from the last 30 days. They are in `~/.claude/projects`. Without `--used`, no session file is opened.
+
+It uses only which tools ran, on what, when, and whether they were allowed. It skips your messages, the replies and the results as it reads. The report shows counts, dates and the names of programs such as `git`, never a full command, path or address from a session. Nothing is saved or sent.
+
 ## What it never does
 
 - **Open secret files.** For `.env` files, private keys, cloud credentials and Codex's `auth.json`, it only checks that they exist.
-- **Show a secret.** It hides values as soon as it reads a settings file, and shows only the type, file and line.
+- **Show a secret.** It hides values as soon as it reads a file, and shows only the type, file and line.
 - **Change anything.** It writes no files. A report is saved only if you save it yourself. A saved report that you choose in the dashboard is read inside the page and forgotten when you close it.
 - **Run what it finds.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
 

@@ -10,7 +10,7 @@ It reads settings files, so it can't see:
 - What plugins, skills and connected apps add
 - What an MCP server does with its access
 - Instructions in files such as `CLAUDE.md` and `AGENTS.md`
-- What an agent did in the past
+- What an agent did in the past, unless you use [`--used`](report.md#see-what-was-used) with Claude Code
 
 ## Which agents
 

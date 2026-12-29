@@ -4,7 +4,7 @@ import { own, type Safe } from './safe.ts'
 /** The only file calls TraceGuard makes. None of them can write. */
 export interface ReadOnlyFs {
   readFileSync(path: string): Buffer
-  statSync(path: string): { isFile(): boolean; isDirectory(): boolean; size: number }
+  statSync(path: string): { isFile(): boolean; isDirectory(): boolean; size: number; mtimeMs: number }
   realpathSync(path: string): string
   readdirSync(path: string): string[]
 }
@@ -69,6 +69,16 @@ export class Reader {
     } catch (error) {
       const code = errorCode(error)
       return code === 'ENOENT' || code === 'ENOTDIR' ? false : null
+    }
+  }
+
+  /** When a file last changed, in milliseconds. Null means it can't tell. */
+  changed(path: string): number | null {
+    try {
+      return this.#fs.statSync(path).mtimeMs
+    } catch (error) {
+      errorCode(error)
+      return null
     }
   }
 

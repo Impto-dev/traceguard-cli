@@ -5,8 +5,9 @@ import { compare } from './changes.ts'
 import type { ScanContext } from './context.ts'
 import type { Report } from './model.ts'
 import { Reader } from './reader.ts'
-import { scan } from './scan.ts'
+import { scan, scanUsed } from './scan.ts'
 import { textReport } from './terminal.ts'
+import { usedText } from './used-text.ts'
 import { VERSION } from './version.ts'
 
 /** Everything the command needs from the outside world, so tests can swap it. */
@@ -36,6 +37,8 @@ Usage: traceguard-cli scan [options]
 
   --no-open         Print the report only. The default when output isn't a terminal.
   --json            Print only JSON.
+  --used            Also read past Claude Code sessions of this project, and show
+                    what was used. Doesn't open the dashboard.
   --project <path>  The folder to scan. The default is the current folder.
   --help            Show this help.
   --version         Show the version.
@@ -47,7 +50,7 @@ export async function main(world: World): Promise<number> {
   try {
     parsed = parseArgs({
       args: world.args, allowPositionals: true,
-      options: { 'no-open': { type: 'boolean' }, json: { type: 'boolean' }, project: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } },
+      options: { 'no-open': { type: 'boolean' }, json: { type: 'boolean' }, used: { type: 'boolean' }, project: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } },
     })
   } catch {
     // The parser's own message would repeat what was typed.
@@ -62,7 +65,7 @@ export async function main(world: World): Promise<number> {
     world.err('The commands are scan and compare. Try: traceguard-cli --help\n')
     return 1
   }
-  if (command === 'compare' && (file === undefined || values.json || values['no-open'])) {
+  if (command === 'compare' && (file === undefined || values.json || values.used || values['no-open'])) {
     world.err('Compare needs one saved report, and its only option is --project. Try: traceguard-cli compare before.json\n')
     return 1
   }
@@ -88,13 +91,14 @@ export async function main(world: World): Promise<number> {
     world.out(compareText(compare(saved, now), look))
     return 0
   }
-  const report = run()
+  const report = values.used ? scanUsed(context) : run()
   if (values.json) {
     // Plain ASCII, because Windows PowerShell garbles other letters when it saves the output.
     world.out(`${JSON.stringify(report, null, 2).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`)
     return 0
   }
   world.out(textReport(report, look))
+  if (values.used) return world.out(`\n${usedText(report, look)}`), 0
   if (world.terminal && !values['no-open']) await world.dashboard(report, run)
   return 0
 }
