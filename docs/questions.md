@@ -6,7 +6,7 @@ It only reads settings files, and starts nothing except your browser. The code i
 
 ## Does it send anything anywhere?
 
-No. There is no account and no telemetry. Two things do use the internet, and neither runs in a normal scan: installing or building it, and the optional [pull request check](pull-requests.md), which runs on GitHub. If you use the [agent skill](skill.md), your AI company sees the report.
+No. There is no account and no telemetry. Two things do use the internet, and neither runs in a normal scan: installing, updating or building it, and the optional [pull request check](pull-requests.md), which runs on GitHub. If you use the [agent skill](skill.md), your AI company sees the report.
 
 ## Does it stop my agent from doing something?
 
@@ -24,13 +24,13 @@ Some are how the agent normally works. [What is normal](report.md#what-is-normal
 
 No, not yet.
 
-## Why isn't it on npm?
+## Which npm package is yours?
 
-It hasn't been published there yet. Until these pages say so, a package called `traceguard-cli` on npm isn't ours.
+`@traceguard/cli`. One called only `traceguard-cli` isn't ours.
 
 ## Why does my computer warn me about the download?
 
-The files aren't signed, because signing costs money. [How to check your download](app.md#check-your-download). You can also [build it yourself](start.md).
+The files aren't signed, because signing costs money. [How to check your download](app.md#check-your-download). You can also [install it from npm](start.md) or [build it yourself](start.md#build-it-yourself).
 
 ## Does it work with Cursor, Copilot or other agents?
 

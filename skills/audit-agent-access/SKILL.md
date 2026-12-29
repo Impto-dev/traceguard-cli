@@ -21,7 +21,7 @@ Run one TraceGuard scan, then explain it in plain words. Only report. The person
 traceguard-cli --version
 ```
 
-If the command is missing, stop. Point to https://github.com/Impto-dev/traceguard-cli#quick-start. Don't install it yourself, and don't use `npx`: it isn't on npm, so a package with that name would come from someone else.
+If the command is missing, stop. Point to https://github.com/Impto-dev/traceguard-cli#quick-start. Don't install it yourself. The real npm package is `@traceguard/cli`. One called only `traceguard-cli` would come from someone else.
 
 ## 2. Ask before scanning
 

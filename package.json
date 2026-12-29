@@ -1,9 +1,15 @@
 {
-  "name": "traceguard-cli",
+  "name": "@traceguard/cli",
   "version": "0.3.2",
-  "private": true,
   "description": "Shows what your AI coding agents can access. Read-only and local.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Impto-dev/traceguard-cli.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "traceguard-cli": "dist/cli.js"

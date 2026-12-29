@@ -6,23 +6,21 @@ You will have a report in a few minutes. TraceGuard only reads settings: it chan
 
 ## 1. Install it
 
-You need [Git](https://git-scm.com) and [Node](https://nodejs.org) 22 or later. Run these one at a time:
+You need [Node](https://nodejs.org) 22 or later.
 
 ```sh
-git clone https://github.com/Impto-dev/traceguard-cli
-cd traceguard-cli
-npm ci
-npm run build
-npm link
+npm install -g @traceguard/cli
 ```
 
-The last line lets you type `traceguard-cli` in any folder. Check that it works:
+Now you can type `traceguard-cli` in any folder. Check that it works:
 
 ```sh
 traceguard-cli --version
 ```
 
-**Don't use `npx traceguard-cli` or `npm install traceguard-cli`.** TraceGuard isn't on npm yet, so a package with that name would come from someone else.
+**Just want to try it?** `npx @traceguard/cli scan` runs it without installing.
+
+**Check the name.** Our package is `@traceguard/cli`. One called only `traceguard-cli` isn't ours.
 
 ## 2. Scan a project
 
@@ -48,7 +46,7 @@ The top sentence is the most serious thing it found. [Understand your report](re
 
 | What you see | What to do |
 |---|---|
-| `traceguard-cli` isn't found, or `npm link` fails | Stay in the `traceguard-cli` folder and type `node dist/cli.js` instead of `traceguard-cli` |
+| `traceguard-cli` isn't found, or the install fails | Use `npx @traceguard/cli` instead of `traceguard-cli` |
 | PowerShell says "running scripts is disabled on this system" | Use Command Prompt instead. You don't need to change that setting. |
 | "TraceGuard can't scan that project" | The folder doesn't exist or can't be opened. Check the path, and put quotes around it if it has spaces. |
 | "The commands are scan and compare" | Put `--project` before the path |
@@ -58,12 +56,18 @@ Still stuck? [Open an issue](https://github.com/Impto-dev/traceguard-cli/issues/
 
 ## Update or remove it
 
-To update, run this in the `traceguard-cli` folder:
+To update, run the install line again. To remove it, run `npm uninstall -g @traceguard/cli`.
+
+## Build it yourself
+
+You also need [Git](https://git-scm.com). Run these one at a time:
 
 ```sh
-git pull
+git clone https://github.com/Impto-dev/traceguard-cli
+cd traceguard-cli
 npm ci
 npm run build
+npm link
 ```
 
-To remove it, run `npm unlink -g traceguard-cli`, then delete the folder.
+If `npm link` fails, stay in this folder and type `node dist/cli.js` instead of `traceguard-cli`. To remove it, run `npm unlink -g @traceguard/cli`, then delete the folder.

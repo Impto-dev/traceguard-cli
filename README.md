@@ -15,25 +15,15 @@ TraceGuard reads the settings of Claude Code, Codex and Antigravity CLI and expl
 
 ## Quick start
 
-You need [Git](https://git-scm.com) and [Node](https://nodejs.org) 22 or later. Run these one at a time:
+You need [Node](https://nodejs.org) 22 or later. Scan a project where you use an agent:
 
 ```sh
-git clone https://github.com/Impto-dev/traceguard-cli
-cd traceguard-cli
-npm ci
-npm run build
-npm link
-```
-
-Then scan a project where you use an agent:
-
-```sh
-traceguard-cli scan --project path/to/your/project
+npx @traceguard/cli scan --project path/to/your/project
 ```
 
 It prints a report and opens it in your browser. Press Ctrl+C to stop.
 
-If `npm link` fails, stay in this folder and type `node dist/cli.js` instead of `traceguard-cli`. TraceGuard isn't on npm yet, so don't use `npx`. [More help](docs/start.md#if-something-goes-wrong)
+npm downloads TraceGuard the first time and asks before it does. The scan itself never uses the internet. To keep it installed, see [Start here](docs/start.md).
 
 **Don't want a terminal?** [Download the version you open with a double-click](docs/app.md) for Windows, macOS or Linux. It isn't signed, so your computer will warn you, and it may be blocked.
 
