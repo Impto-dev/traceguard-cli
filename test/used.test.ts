@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { sessionFolder } from '../src/adapters/claude-sessions.ts'
+import { readClaudeSessions, sessionFolder } from '../src/adapters/claude-sessions.ts'
 import { programsIn, splitCommand } from '../src/commands.ts'
 import { main } from '../src/main.ts'
 import type { UsedRow } from '../src/model.ts'
@@ -267,6 +267,7 @@ test('anything it does not understand is counted, and nothing is called not seen
   change((t) => t.replaceAll('"content":[', '"parts":['))
   change((t) => `${t}not json\n`)
   change((t) => `${t}{`)
+  change((t) => t.replaceAll(/toolu_\d+/g, 'toolu_same'), [bash('git status', { answered: false }), { name: 'Read', input: {} }])
   for (const days of [1, 31]) change((t) => t.replaceAll(/toolu_\d+/g, 'toolu_same'), [bash('git status', { answered: false, days }), { name: 'WebSearch', input: {} }])
   change((t) => t.replaceAll(ago(1), ago(-5)))
   change((t) => t.replaceAll('"type":"assistant"', '"type":"agent"'))
@@ -315,12 +316,30 @@ test('a normal scan does not open a session that a settings file links to', () =
 })
 
 test('huge and broken session files finish quickly', () => {
-  const m = withRules(['Bash(git status)', 'WebSearch', `Read(${'*a'.repeat(12)}Z)`])
-  save(m, 'd.jsonl', lines(m.context.project, [{ name: 'Read', input: { file_path: join(m.context.project, `${'a'.repeat(5000)}.txt`) } }]))
+  const m = withRules(['Bash(git status)', 'WebSearch', `Read(${'*a'.repeat(140)}Z)`])
+  const long = (n: number) => ({ name: 'Read', input: { file_path: join(m.context.project, `${'a'.repeat(n)}.txt`) } })
+  save(m, 'd.jsonl', lines(m.context.project, [long(3000), long(2_000_000)]))
   save(m, 'a.jsonl', lines(m.context.project, [bash('git status;'.repeat(500_000)), bash('a*b'.repeat(500_000))]) + '\n'.repeat(5_000_000))
   save(m, 'c.jsonl', lines(m.context.project, Array.from({ length: 60 }, () => bash('ls|'.repeat(3299) + 'ls'))))
   save(m, 'b.jsonl', lines(m.context.project, []) + 'x\n'.repeat(2_000_000))
   const start = performance.now()
   assert.equal(usedOf(m).sessions, 4)
   assert.ok(performance.now() - start < 5000)
+})
+
+test('reading stops when it takes too long, and says so', () => {
+  const m = withRules(['WebSearch'])
+  save(m, 'a.jsonl', lines(m.context.project, [bash('ls'), bash('ls')]))
+  const read = (time?: number, wait = 0) => {
+    let uses = 0
+    const { unreadable, blind } = readClaudeSessions(m.context, new Date(ago(30)), NOW, () => {
+      uses++
+      for (const end = performance.now() + wait; performance.now() < end; );
+    }, time)
+    return [uses, unreadable, blind]
+  }
+  assert.deepEqual(read(), [2, 0, false])
+  assert.deepEqual(read(0), [0, 1, true])
+  // The first call used up the time, so the second is never reached.
+  assert.deepEqual(read(1000, 1100), [1, 1, true])
 })

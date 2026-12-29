@@ -27,6 +27,10 @@ const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
 
 /** Reading more than this would freeze the page. */
 const MOST_TEXT = 512 * 1024 * 1024
+/** In milliseconds. Whatever is in the files, reading them ends soon after this. */
+const MOST_TIME = 20_000
+/** No real path is longer. */
+const LONGEST_PATH = 4096
 /** A file with this many broken lines is not a session. */
 const MOST_BROKEN = 1000
 const AN_HOUR = 60 * 60 * 1000
@@ -38,11 +42,13 @@ export const sessionFolder = (project: string) => project.replace(/[^A-Za-z0-9]/
  * `onUse` gets `sure: false` for a call that may not have run.
  * `blind` means something could not be understood at all, so any access could be missing from the answer.
  */
-export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void): SessionCount & { blind: boolean } {
+export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void, mostTime = MOST_TIME): SessionCount & { blind: boolean } {
   const count = { sessions: 0, unreadable: 0, unknown: 0, blind: false }
   const unreadable = () => (count.unreadable++, (count.blind = true), false)
   const strange = () => (count.unknown++, (count.blind = true))
   let left = MOST_TEXT
+  const stopAt = performance.now() + mostTime
+  const late = () => performance.now() >= stopAt
   const config = ctx.env.CLAUDE_CONFIG_DIR ? path.resolve(ctx.home, ctx.env.CLAUDE_CONFIG_DIR) : path.join(ctx.home, '.claude')
   const all = path.join(config, 'projects')
   const wanted = normal(ctx, sessionFolder(ctx.project))
@@ -81,7 +87,7 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
     if (!staysIn(file, folder)) return unreadable()
     const changed = ctx.reader.changed(file)
     if (changed !== null && changed < since.getTime()) return false
-    if (left <= 0) return unreadable()
+    if (left <= 0 || late()) return unreadable()
     const read = ctx.reader.readSession(file)
     if (read.status !== 'ok') return unreadable()
     left -= Buffer.byteLength(read.text)
@@ -109,6 +115,10 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
     const repeated = new Set<string>()
     let active = false
     for (const { value, broken } of entries(read.text)) {
+      if (late()) {
+        unreadable()
+        break
+      }
       if (broken) strange()
       if (!value) continue
       const at = new Date(text(value.timestamp) ?? NaN)
@@ -138,20 +148,18 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
           const id = text(part.id)
           const name = text(part.name)
           const use = name ? useOf(name, isObject(part.input) ? part.input : {}, text(value.cwd) ?? ctx.project) : undefined
+          const same = id ? waiting.get(id) : undefined
+          // Two calls with one id: nobody can say which one the answer is for.
+          if (id && (same || passed.has(id))) {
+            strange()
+            repeated.add(id)
+            waiting.delete(id)
+            if (same?.use) onUse(same.use, same.at, false)
+          }
           if (!id || use === undefined) {
             strange()
             if (id) passed.add(id)
-          }
-          else {
-            const same = waiting.get(id)
-            // Two calls with one id: nobody can say which one the answer is for.
-            if (same || passed.has(id)) {
-              strange()
-              repeated.add(id)
-              if (same?.use) onUse(same.use, same.at, false)
-            }
-            waiting.set(id, { use, at })
-          }
+          } else waiting.set(id, { use, at })
         } else if (type === 'tool_result') {
           const id = text(part.tool_use_id)
           const call = id ? waiting.get(id) : undefined
@@ -219,7 +227,7 @@ function useOf(name: string, input: Json, cwd: string): Use | null | undefined {
   if (file) {
     const given = text(input[file])
     // Searches look in the current folder unless they name another.
-    if (!given && file !== 'path') return undefined
+    if ((!given && file !== 'path') || (given ?? '').length > LONGEST_PATH) return undefined
     const at = path.resolve(cwd, given ?? '.')
     if (file !== 'path') return { kind: Object.hasOwn(READS, name) ? 'read' : 'write', path: at }
     // Only a Glob's pattern is a path. In Grep that is "glob".
