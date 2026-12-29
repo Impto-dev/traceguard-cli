@@ -32,10 +32,13 @@ Some risks can show up even with careful settings.
 - **Report** starts with the most serious risks. Pick a red phrase to see its fix. Everything else is listed below, with the reason, the file and the line.
 - **All access** lists everything TraceGuard could work out, with one column for each agent. Red marks access that is part of a risk. Select any answer to see the settings behind it.
 - **What changed** compares this scan with a report you saved earlier. [How to use it](fix.md#check-that-it-worked)
+- **Used** compares what your agent can do with what it did in past Claude Code sessions. It stays off until you turn it on. [How to use it](#see-what-was-used)
 
 The report in your terminal has the same risks. It also lists every "Can't tell", grouped by reason.
 
 ## See what was used
+
+Open the **Used** tab and press **Read past sessions**. In a terminal, use:
 
 ```sh
 traceguard-cli scan --used

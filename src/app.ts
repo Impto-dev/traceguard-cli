@@ -4,7 +4,7 @@ import { normal, type ScanContext } from './context.ts'
 import { TAB_STATES, type Lifetime, type TabState } from './lifetime.ts'
 import { findProjects } from './projects.ts'
 import type { Reader } from './reader.ts'
-import { scan } from './scan.ts'
+import { scan, scanUsed } from './scan.ts'
 
 export type AppBase = Omit<ScanContext, 'project'>
 export interface AppAnswer {
@@ -39,7 +39,7 @@ export function makeApp(base: AppBase, life: Lifetime): App {
     }
   }
 
-  const open = (body: string): AppAnswer => {
+  const open = (body: string, look: typeof scan = scan): AppAnswer => {
     const asked = parse(body)
     const known = typeof asked?.id === 'string' ? folders.get(asked.id) : undefined
     if (typeof asked?.id === 'string' && known === undefined) return refuse('TraceGuard no longer knows that project. Pick it from the list again.')
@@ -47,7 +47,7 @@ export function makeApp(base: AppBase, life: Lifetime): App {
     const problem = folderProblem(picked, base.reader)
     if (problem) return refuse(problem)
     const folder = path.resolve(picked)
-    return { status: 200, value: { id: idOf(folder), report: scan({ ...base, project: folder }) } }
+    return { status: 200, value: { id: idOf(folder), report: look({ ...base, project: folder }) } }
   }
 
   return {
@@ -64,6 +64,7 @@ export function makeApp(base: AppBase, life: Lifetime): App {
       }
       if (route === 'POST /api/quit') return { status: 200, value: { ok: true }, after: () => life.stop() }
       if (route === 'POST /api/open') return open(body)
+      if (route === 'POST /api/used') return open(body, scanUsed)
       return null
     },
   }

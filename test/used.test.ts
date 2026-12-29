@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { sessionFolder } from '../src/adapters/claude-sessions.ts'
 import { programsIn, splitCommand } from '../src/commands.ts'
 import { main } from '../src/main.ts'
 import type { UsedRow } from '../src/model.ts'
@@ -10,34 +9,14 @@ import { Reader } from '../src/reader.ts'
 import { scan, scanUsed } from '../src/scan.ts'
 import { guardedFs } from './helpers.ts'
 import { HOME, PROJECT, machine, samples, type Machine } from './samples.ts'
+import { daysAgo, saveSession, sessionLines, type Call } from './sessions.ts'
 
 const NOW = new Date('2030-03-31T12:00:00Z')
-const DAY = 24 * 60 * 60 * 1000
-const ago = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString()
+const ago = (days: number) => daysAgo(days, NOW)
+const lines = (cwd: string, calls: Call[]) => sessionLines(cwd, calls, NOW)
+const save = (m: Machine, name: string, text: string, days = 1) => saveSession(m.context, name, text, new Date(ago(days)))
 const json = (v: unknown) => JSON.stringify(v, null, 2)
 
-interface Call { name: string; input: object; days?: number; decision?: string | null; error?: boolean; answered?: boolean }
-let next = 0
-/** Lines as Claude Code saves them, with things around the calls that must be ignored. */
-function lines(cwd: string, calls: Call[]): string {
-  const out: unknown[] = [{ type: 'mode', mode: 'default' }, { type: 'user', cwd, timestamp: ago(1), message: { content: 'private question zebra' } }]
-  for (const { name, input, days = 1, decision = 'accept', error, answered = true } of calls) {
-    const id = `toolu_${next++}`
-    const part = { type: 'tool_use', id, name, input }
-    out.push({ type: 'api-request-blob', body: { content: [part] } })
-    out.push({ type: 'assistant', cwd, timestamp: ago(days), message: { content: [{ type: 'text', text: 'private reply zebra' }, part] } })
-    if (answered) out.push({ type: 'user', cwd, timestamp: ago(days), ...(decision ? { permissionDecision: { decision, reason: 'zebra' } } : {}), message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'private output zebra', ...(error ? { is_error: true } : {}) }] } })
-  }
-  return `${out.map((o) => JSON.stringify(o)).join('\n')}\n`
-}
-const sessionPath = (m: Machine, name: string) => join(m.context.home, '.claude', 'projects', sessionFolder(m.context.project), name)
-function save(m: Machine, name: string, text: string, days = 1): string {
-  const file = sessionPath(m, name)
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, text)
-  utimesSync(file, new Date(ago(days)), new Date(ago(days)))
-  return file
-}
 const withRules = (allow: string[], more: Record<string, string> = {}, defaultMode = 'default') =>
   machine({ files: { ...samples.claudeSafe.files, [`${HOME}/.claude/settings.json`]: json({ permissions: { defaultMode, allow } }), ...more } })
 const usedOf = (m: Machine) => scanUsed(m.context, NOW).used![0]!
@@ -174,7 +153,7 @@ test('nothing private from a session reaches the output', async () => {
   for (const more of [[], ['--json']]) {
     let shown = ''
     const { home, project, platform, system, env } = m.context
-    const code = await main({ args: ['scan', '--used', ...more], home, cwd: project, platform, env, system, terminal: true, width: 80, out: (t) => (shown += t), err: (t) => (shown += t), dashboard: () => assert.fail('the dashboard has no Used page yet') })
+    const code = await main({ args: ['scan', '--used', ...more], home, cwd: project, platform, env, system, terminal: true, width: 80, out: (t) => (shown += t), err: (t) => (shown += t), dashboard: () => assert.fail('--used only prints') })
     assert.equal(code, 0)
     assert.match(shown, more.length ? /"answer": "used"/ : /Claude Code used \d of the \d+ things it can do without asking\./)
     assert.doesNotMatch(shown, new RegExp(`zebra|${secret}`, 'i'))

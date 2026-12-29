@@ -86,6 +86,14 @@ summary span { color: var(--quiet); }
 .plain + .quiet { margin-top: 8px; }
 .plain code { color: var(--text); }
 
+.uses { padding: 0; list-style: none; }
+.quiet + .uses { margin-top: 10px; }
+.uses li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.uses li:last-child { border-bottom: 1px solid var(--line); }
+.fix h3 { font-size: 15px; font-weight: 600; }
+section > .fix { margin-top: 14px; }
+.more > .act { margin-top: 14px; }
+
 .find { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
 .find input[type="search"] { flex: 1; min-width: 200px; height: 36px; padding: 0 12px; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--edge); border-radius: 3px; }
 .find input::placeholder { color: var(--quiet); opacity: 1; }

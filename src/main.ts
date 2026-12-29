@@ -23,7 +23,7 @@ export interface World {
   out(text: string): void
   err(text: string): void
   /** Shows the dashboard and resolves when it stops. */
-  dashboard(report: Report, rescan: () => Report): Promise<void>
+  dashboard(report: Report, rescan: () => Report, used: () => Report): Promise<void>
 }
 
 const HELP = `traceguard-cli ${VERSION}
@@ -99,7 +99,7 @@ export async function main(world: World): Promise<number> {
   }
   world.out(textReport(report, look))
   if (values.used) return world.out(`\n${usedText(report, look)}`), 0
-  if (world.terminal && !values['no-open']) await world.dashboard(report, run)
+  if (world.terminal && !values['no-open']) await world.dashboard(report, run, () => scanUsed(context))
   return 0
 }
 

@@ -6,8 +6,8 @@ import type { Report } from './model.ts'
 import { startServer } from './server.ts'
 import { systemFolders } from './system.ts'
 
-async function showDashboard(report: Report, rescan: () => Report): Promise<void> {
-  const server = await startServer({ report, rescan })
+async function showDashboard(report: Report, rescan: () => Report, used: () => Report): Promise<void> {
+  const server = await startServer({ report, rescan, used })
   process.stdout.write(`\nDashboard: ${server.url}\nPress Ctrl+C to stop.\n`)
   openBrowser(server.url, process.platform, process.env)
   await new Promise<void>((resolve) => {

@@ -1,9 +1,10 @@
-import type { AgentId, Finding, Fix, Report, Source } from '../model.ts'
+import type { AgentId, Finding, Fix, Report, Source, Used } from '../model.ts'
 import { drawAccess } from './access.ts'
 import { drawChanged, forget } from './changed.ts'
 import { el, get, type Child } from './dom.ts'
 import { drawStart, header, type Listed, type Pick } from './start.ts'
 import { GUESS, joinWords, place } from '../words.ts'
+import { drawUsed } from './used.ts'
 import { byPlace, copyText, reportView } from './view.ts'
 
 // --- Session token: taken from the address bar, then removed from it ---
@@ -22,7 +23,9 @@ const PROJECT = 'traceguard-project'
 let visit = 0
 
 let report: Report | null = null
-const TABS = ['report', 'access', 'changed'] as const
+/** What past sessions used. Kept apart from the report, so saving a report never includes it. */
+let used: Used[] | null = null
+const TABS = ['report', 'access', 'changed', 'used'] as const
 let tab: (typeof TABS)[number] = 'report'
 let chosen = 0
 let stopped = false
@@ -109,6 +112,7 @@ async function open(what: Pick): Promise<string | null> {
     const opened = (await answer.json()) as { id: string; report: Report }
     if (mine !== visit) return null
     // One step in the browser's history, so its Back button returns to the list.
+    if (history.state?.project !== opened.id) used = null
     if (history.state?.project !== opened.id) history.pushState({ project: opened.id }, '')
     sessionStorage.setItem(PROJECT, opened.id)
     report = opened.report
@@ -168,6 +172,7 @@ function keepOpen() {
 async function start(move: boolean) {
   const mine = ++visit
   report = null
+  used = null
   forget()
   sessionStorage.removeItem(PROJECT)
   document.title = 'TraceGuard'
@@ -190,6 +195,43 @@ async function start(move: boolean) {
 async function again() {
   const problem = await open({ id: sessionStorage.getItem(PROJECT) ?? '' })
   if (problem !== null) notice(problem)
+}
+
+/** Reads past sessions, after someone pressed the button. Scans again too, so both are from the same moment. */
+async function readUsed(first: boolean) {
+  const mine = ++visit
+  const buttons = [get('rescan'), document.getElementById('read-used')].filter((b): b is HTMLButtonElement => b !== null)
+  const restore = () => buttons.forEach((b) => (b.disabled = stopped))
+  buttons.forEach((b) => (b.disabled = true))
+  if (first) say('Reading past sessions.')
+  try {
+    const answer = await call('/api/used', 'POST', inApp ? JSON.stringify({ id: sessionStorage.getItem(PROJECT) ?? '' }) : undefined)
+    if (mine !== visit) return
+    if (answer.status === 401) return stop(WORDS.old)
+    if (!answer.ok) return notice(answer.status === 400 ? ((await answer.json()) as { error: string }).error : WORDS.failed)
+    const body = await answer.json()
+    if (mine !== visit) return
+    const { used: found, ...rest } = (inApp ? (body as { report: Report }).report : body) as Report
+    report = rest
+    used = found ?? []
+    chosen = 0
+    notice(null)
+    draw()
+    showScope()
+    if (!first) return scanned()
+    if (tab === 'used') focusTop()
+    say('Finished reading past sessions.')
+  } catch {
+    stop()
+  } finally {
+    restore()
+  }
+}
+function stopUsed() {
+  used = null
+  draw()
+  focusTop()
+  say('Stopped reading sessions.')
 }
 
 // --- Report ---
@@ -303,7 +345,7 @@ function draw() {
     else get(`tab-${name}`).removeAttribute('aria-current')
   }
   const access = tab === 'access' && report.agents.some((a) => a.found)
-  const shown = tab === 'changed' ? drawChanged(report, draw, say) : access ? drawAccess(report, sourceList, say) : drawReport(report)
+  const shown = tab === 'used' ? drawUsed(report, { used, read: () => readUsed(true), stop: stopUsed, changes, copyButton }) : tab === 'changed' ? drawChanged(report, draw, say) : access ? drawAccess(report, sourceList, say) : drawReport(report)
   get('main').replaceChildren(...shown.filter((c): c is Node => c instanceof Node))
 }
 
@@ -315,7 +357,7 @@ for (const name of TABS) {
     draw()
   })
 }
-get('rescan').addEventListener('click', () => (inApp ? again() : load('/api/scan', 'POST')))
+get('rescan').addEventListener('click', () => (used ? readUsed(false) : inApp ? again() : load('/api/scan', 'POST')))
 get('back').addEventListener('click', () => (history.state?.project ? history.back() : start(true)))
 if (inApp) {
   addEventListener('popstate', async () => {
@@ -323,6 +365,7 @@ if (inApp) {
     const id: unknown = history.state?.project
     if (typeof id !== 'string') return start(true)
     report = null
+    used = null
     await reopen(id)
   })
 }
@@ -334,6 +377,7 @@ get('quit').addEventListener('click', async () => {
   }
   stopped = true
   report = null
+  used = null
   notice(null)
   header({ report: false })
   get('quit').hidden = true

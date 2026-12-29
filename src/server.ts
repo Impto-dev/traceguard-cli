@@ -21,6 +21,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   '/safe.js': ['safe.js', 'text/javascript; charset=utf-8'],
   '/words.js': ['words.js', 'text/javascript; charset=utf-8'],
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
+  '/used.js': ['used.js', 'text/javascript; charset=utf-8'],
   '/start.js': ['start.js', 'text/javascript; charset=utf-8'],
   '/view.js': ['view.js', 'text/javascript; charset=utf-8'],
   '/fonts/public-sans-latin-400-normal.woff2': ['fonts/public-sans-latin-400-normal.woff2', 'font/woff2'],
@@ -51,7 +52,7 @@ export interface Dashboard {
 }
 
 /** The command line version has one report. The double-click version picks projects on the page. */
-export type Serving = { report: Report; rescan: () => Report; app?: undefined } | { app: App }
+export type Serving = { report: Report; rescan: () => Report; used: () => Report; app?: undefined } | { app: App }
 
 /** Reads a page file. The packaged version keeps them inside itself. */
 export type Asset = (name: string) => Buffer
@@ -130,6 +131,13 @@ export async function startServer(serving: Serving, asset: Asset = fromDisk): Pr
     if (path === '/api/report' && req.method === 'GET') return json(200, current)
     if (path === '/api/alive' && req.method === 'GET') return json(200, { ok: true })
     if (path === '/api/scan' && req.method === 'POST') return json(200, (current = serving.rescan()))
+    // Reads past sessions, so the page only asks after someone presses the button.
+    if (path === '/api/used' && req.method === 'POST') {
+      const answer = serving.used()
+      const { used: _, ...report } = answer
+      current = report
+      return json(200, answer)
+    }
     json(404, { error: 'Not found.' })
   }
 

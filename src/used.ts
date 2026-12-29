@@ -46,5 +46,5 @@ function usedBy(ctx: ScanContext, scan: AgentScan, now: Date): Used {
     if (counted.sessions === 0 || (hidden && commands > 0)) return { grant: g.id, answer: 'unknown', times: 0, last: null, fix: null }
     return { grant: g.id, answer: 'not-seen', times: 0, last: null, fix: usage.remove(g.id) }
   })
-  return { agent: scan.summary.id, days: DAYS, ...counted, commands, rows }
+  return { agent: scan.summary.id, days: DAYS, ...counted, commands, programs: narrow ? [...new Set([...programs.Bash, ...programs.PowerShell])].sort() : [], rows }
 }

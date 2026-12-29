@@ -124,6 +124,8 @@ export interface Used {
   unreadable: number
   unknown: number
   commands: number
+  /** The only programs its commands started. Empty when that isn't certain. */
+  programs: Safe[]
   rows: UsedRow[]
 }
 

@@ -12,7 +12,7 @@ If the project is part of a larger repository, it also checks the folders above 
 
 ## Past sessions, only if you ask
 
-`scan --used` also reads past Claude Code sessions of the project you scan, from the last 30 days. They are in `~/.claude/projects`. Without `--used`, no session file is opened.
+The **Used** tab and `scan --used` read past Claude Code sessions of the project you scan, from the last 30 days. They are in `~/.claude/projects`. No session file is opened until you press **Read past sessions** or use `--used`. The tab is off again when you close or refresh the page, and a saved report leaves it out.
 
 It uses only which tools ran, on what, when, and whether they were allowed. It skips your messages, the replies and the results as it reads. The report shows counts, dates and the names of programs such as `git`, never a full command, path or address from a session. Nothing is saved or sent.
 
