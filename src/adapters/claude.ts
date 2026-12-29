@@ -195,13 +195,17 @@ export const claude: Adapter = {
     add('file', 'write', own('Files outside the project'), withShell(toolVerdict('write', outside), freeShell, anyShell))
     const places = secretPlaces(ctx)
     const secretAt = (file: string) => places.find((p) => (p.target === '.env' ? isInside(ctx, file, ctx.project) && /^\.env(\.|$)/i.test(path.basename(file)) : isInside(ctx, file, p.folder)))
+    /** Could this search have looked in the folder? */
+    const through = (use: Use, folder?: string | null) =>
+      use.kind === 'read' && use.search === true && (use.astray === true || (typeof folder === 'string' && (isInside(ctx, folder, use.path) || isInside(ctx, use.path, folder))))
     for (const kind of ['read', 'write'] as const) {
-      const plain = (use: Use, test: (file: string) => boolean) => use.kind === kind && !(kind === 'read' && secretAt(use.path)) && test(use.path)
-      track(grantId(AGENT, 'file', kind, 'Project files'), (use) => plain(use, (file) => isInside(ctx, file, ctx.project)))
+      const plain = (use: Use, test: (file: string) => boolean, folder?: string | null) =>
+        use.kind !== kind ? false : !(kind === 'read' && secretAt(use.path)) && test(use.path) ? true : through(use, folder) && 'maybe'
+      track(grantId(AGENT, 'file', kind, 'Project files'), (use) => plain(use, (file) => isInside(ctx, file, ctx.project), ctx.project))
       track(grantId(AGENT, 'file', kind, 'Files outside the project'), (use) => plain(use, (file) => !inWorking(file)))
-      for (const f of folders) if (f.full) track(grantId(AGENT, 'file', kind, f.shown), (use) => plain(use, (file) => isInside(ctx, file, f.full!)))
+      for (const f of folders) if (f.full) track(grantId(AGENT, 'file', kind, f.shown), (use) => plain(use, (file) => isInside(ctx, file, f.full!), f.full))
     }
-    for (const p of places) track(grantId(AGENT, 'secret', 'read', p.target), (use) => use.kind === 'read' && secretAt(use.path) === p)
+    for (const p of places) track(grantId(AGENT, 'secret', 'read', p.target), (use) => use.kind === 'read' && (secretAt(use.path) === p || (through(use, p.target === '.env' ? ctx.project : p.folder) && 'maybe')))
     for (const f of folders) {
       if (!f.full) continue
       const target = path.join(f.full, 'traceguard-sample', 'file.txt')
@@ -226,7 +230,7 @@ export const claude: Adapter = {
         const action = e.tool === 'Read' ? 'read' : 'write'
         const verdict = toolVerdict(action, samplePath(ctx, e.spec, e.anchor))
         const id = add('file', action, e.spec, withShell({ ...verdict, sources: unique([...verdict.sources, e.source]) }, freeShell, anyShell))
-        track(id, (use) => use.kind === action && fileRules(ctx, single, list, ['Read', 'Edit'], use.path, true).length > 0)
+        track(id, (use) => use.kind === action && (fileRules(ctx, single, list, ['Read', 'Edit'], use.path, true).length > 0 || (use.search === true && 'maybe')))
       }
     }
 
@@ -243,11 +247,15 @@ export const claude: Adapter = {
             ? decide(list === 'deny' ? [e] : [], list === 'ask' ? [e] : [], list === 'allow' ? [e] : [], () => base('command'), 'A rule allows it.')
             : decide(commandRules(rules, 'deny', tool, text), commandRules(rules, 'ask', tool, text), commandRules(rules, 'allow', tool, text), () => base('command'), 'A rule allows this command.')
           const id = add('command', 'run', own(tool === 'Bash' ? text : `PowerShell ${text}`), verdict)
-          if (e.hidden) continue
+          if (e.hidden) {
+            // Its text is gone, so any command could have been this one.
+            track(id, (use) => use.kind === 'command' && use.tool === tool && 'maybe')
+            continue
+          }
           const same = rules.allow.filter((r) => r.tool === tool && r.spec !== null && commandText(r.spec) === text)
           // Another rule that covers it too would keep it allowed.
           const wider = rules.allow.some((r) => r.tool === tool && !same.includes(r) && r.spec !== null && !r.hidden && coversCommand(r.spec, text))
-          track(id, (use) => use.kind === 'command' && use.tool === tool && ranUnder(text, use.text, tool, (c) => coversCommand(text, c)), wider ? [] : same)
+          track(id, (use) => use.kind === 'command' && use.tool === tool && ranUnder(text, use.text, tool, coversCommand), wider ? [] : same)
         }
       }
     }

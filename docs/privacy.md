@@ -16,6 +16,8 @@ The **Used** tab and `scan --used` read past Claude Code sessions of the project
 
 It uses only which tools ran, on what, when, and whether they were allowed and worked. Your messages, the replies and the results are in the same files, so they are in memory while a file is read, but they are not used, shown or kept. The report shows counts, dates and the names of well-known programs such as `git`, from a list built into TraceGuard. It never shows any other word from a command, or a path or address from a session. Nothing is saved or sent.
 
+If a settings file is a link to a session file, TraceGuard doesn't open it. It can't notice a hard link, which makes one file appear in two places.
+
 ## What it never does
 
 - **Open secret files.** For `.env` files, private keys, cloud credentials and Codex's `auth.json`, it only checks that they exist.

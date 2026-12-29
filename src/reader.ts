@@ -33,6 +33,9 @@ const SECRET_FILES = [
 
 export const isSecretFile = (path: string) => SECRET_FILES.some((r) => r.test(path.replaceAll('\\', '/')))
 
+/** Agents save past sessions as .jsonl. No settings file ends like that. */
+const isSession = (path: string) => /\.jsonl$/i.test(path)
+
 export class Reader {
   readonly #fs: ReadOnlyFs
 
@@ -42,12 +45,22 @@ export class Reader {
 
   /** Windows PowerShell saves output as UTF-16, so a saved report may need `utf16`. */
   read(path: string, utf16 = false): ReadResult {
+    return this.#open(path, utf16, false)
+  }
+
+  /** The only way to open a past session. */
+  readSession(path: string): ReadResult {
+    return this.#open(path, false, true)
+  }
+
+  #open(path: string, utf16: boolean, session: boolean): ReadResult {
     try {
       // A project could link its settings file to a private key, so check the real path too.
       const real = this.#fs.realpathSync(path)
       if (isSecretFile(path) || isSecretFile(real)) {
         return { status: 'unreadable', why: own('It points to a secret file, so TraceGuard did not open it.') }
       }
+      if (!session && (isSession(path) || isSession(real))) return { status: 'unreadable', why: own('It points to a past session, so TraceGuard did not open it.') }
       const stat = this.#fs.statSync(real)
       if (!stat.isFile()) return { status: 'unreadable', why: own('It is not a normal file.') }
       if (stat.size > MAX_BYTES) return { status: 'unreadable', why: own('It is too big to read.') }

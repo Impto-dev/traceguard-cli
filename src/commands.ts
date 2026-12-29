@@ -37,7 +37,9 @@ export function splitCommand(line: string, shell: Shell = 'Bash'): Part[] | null
   let part = ''
   let after = ''
   let quote = ''
+  let background = false
   const end = (by: string) => {
+    if (by === '&') background = true
     if (part.trim() !== '') parts.push({ text: part.trim(), after })
     // A line may break after && or |, and what comes next still depends on them.
     else if (after !== '' && by === ';') return
@@ -76,11 +78,12 @@ export function splitCommand(line: string, shell: Shell = 'Bash'): Part[] | null
   }
   if (quote) return null
   end(';')
+  const last = parts.findLastIndex((p) => p.after !== '&&' && p.after !== '|')
   const decided = parts.some((p) => DECIDES.has(firstWord(p.text).toLowerCase()))
   let skipped = false
   return parts.map((p, i) => {
-    // The line as a whole worked, so everything joined by && up to its end ran too.
-    const toTheEnd = bash && parts.slice(i + 1).every((q) => q.after === '&&' || q.after === '|')
+    // The line as a whole worked, so everything joined by && up to its end ran too. In the background nobody knows.
+    const toTheEnd = bash && !background && i > last
     if (p.after === '||') skipped = true
     else if (p.after === '&&') skipped ||= !toTheEnd
     else if (p.after !== '|') skipped = false
@@ -111,8 +114,19 @@ export function programsIn(line: string, shell: Shell = 'Bash'): Programs | null
   return out
 }
 
+/** The same command without quotes, redirects and extra spaces. */
+const simpler = (text: string) => text.replace(/["'\\`^]/g, '').replace(/(\d|&)?[<>]+&?\s*\S*/g, ' ').replace(/\s+/g, ' ').trim()
+
 /** Did this line run a command that the rule covers? "maybe" when it could have, but the line doesn't settle it. */
-export function ranUnder(rule: string, line: string, shell: Shell, covers: (command: string) => boolean): boolean | 'maybe' {
+export function ranUnder(rule: string, line: string, shell: Shell, matches: (rule: string, command: string) => boolean): boolean | 'maybe' {
+  const covers = (text: string) => matches(rule, text)
+  /** Written another way, or with a part that is only known when it runs. */
+  const nearly = (text: string) => {
+    const [a, b] = shell === 'Bash' ? [rule, simpler(text)] : [rule.toLowerCase(), simpler(text).toLowerCase()]
+    // PowerShell has short names, such as gc for Get-Content.
+    const short = shell === 'PowerShell' && word.includes('-') && !firstWord(b).includes('-')
+    return matches(a, b) || short || (b.includes('$') && names(b))
+  }
   const word = /^[^\s*]*/.exec(rule)![0].toLowerCase()
   // Quotes can split a word without changing it.
   const names = (text: string) => text.replace(/["'\\`^]/g, '').toLowerCase().includes(word.replace(/["'\\`^]/g, ''))
@@ -120,5 +134,5 @@ export function ranUnder(rule: string, line: string, shell: Shell, covers: (comm
   const parts = splitCommand(line, shell)
   if (!parts) return names(line) && 'maybe'
   if (parts.some((p) => p.sure && covers(p.text))) return true
-  return parts.some((p) => covers(p.text) || (!plain(p.text) && names(p.text))) && 'maybe'
+  return parts.some((p) => covers(p.text) || nearly(p.text) || (!plain(p.text) && names(p.text))) && 'maybe'
 }

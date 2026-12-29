@@ -17,6 +17,21 @@ export type RuleSet = Record<List, RuleEntry[]>
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const glob = (pattern: string) => new RegExp(`^${pattern.split('*').map(escape).join('.*')}$`)
 
+/** The same test without a regular expression, which could take very long on a long command. */
+function stars(pattern: string, text: string): boolean {
+  const [first, ...rest] = pattern.split('*') as [string, ...string[]]
+  const last = rest.pop()
+  if (last === undefined) return text === first
+  if (!text.startsWith(first)) return false
+  let at = first.length
+  for (const piece of rest) {
+    const found = text.indexOf(piece, at)
+    if (found === -1) return false
+    at = found + piece.length
+  }
+  return text.length - last.length >= at && text.endsWith(last)
+}
+
 /** A path pattern as a regular expression: * stays in one folder, ** crosses them. */
 export function pathGlob(text: string): string {
   let body = ''
@@ -131,7 +146,7 @@ export function commandRules(set: RuleSet, list: List, tool: string, text: strin
 /** Does this command rule cover one real command? */
 export function coversCommand(spec: string, command: string): boolean {
   const own = commandText(spec)
-  return glob(own).test(command) || (own.endsWith(' *') && !own.slice(0, -2).includes('*') && own.slice(0, -2) === command)
+  return stars(own, command) || (own.endsWith(' *') && !own.slice(0, -2).includes('*') && own.slice(0, -2) === command)
 }
 
 export function domainRules(set: RuleSet, list: List, domain: string): RuleEntry[] {
