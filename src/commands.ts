@@ -73,6 +73,8 @@ export function splitCommand(line: string, shell: Shell = 'Bash'): Part[] | null
       end('|')
       if (next === '&') i++
     } else if (c === '&') end('&')
+    // Bash doesn't end a command at a lone carriage return.
+    else if (bash && c === '\r' && next !== '\n') return null
     else if (c === ';' || c === '\n' || c === '\r') end(';')
     else part += c
   }
@@ -132,7 +134,7 @@ export function ranUnder(rule: string, line: string, shell: Shell, matches: (rul
   const names = (text: string) => text.replace(/["'\\`^]/g, '').toLowerCase().includes(word.replace(/["'\\`^]/g, ''))
   const plain = (text: string) => /^[a-z][\w.+-]*$/i.test(firstWord(text)) && !STARTS_ANYTHING.test(firstWord(text)) && !DECIDES.has(firstWord(text).toLowerCase())
   const parts = splitCommand(line, shell)
-  if (!parts) return names(line) && 'maybe'
+  if (!parts) return (names(line) || (shell === 'PowerShell' && word.includes('-'))) && 'maybe'
   if (parts.some((p) => p.sure && covers(p.text))) return true
   return parts.some((p) => covers(p.text) || nearly(p.text) || (!plain(p.text) && names(p.text))) && 'maybe'
 }

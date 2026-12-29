@@ -89,7 +89,7 @@ test('broken, unknown and unreadable sessions are counted, never guessed', () =>
   const real = guardedFs(m.root)
   m.context.reader = new Reader({ ...real, readFileSync: (p) => { if (p === file) throw Object.assign(new Error(), { code: 'EACCES' }); return real.readFileSync(p) } })
   const used = usedOf(m)
-  assert.deepEqual([used.sessions, used.unknown, used.unreadable], [1, 5, 1])
+  assert.deepEqual([used.sessions, used.unknown, used.unreadable], [1, 6, 1])
   assert.equal(row(used.rows, 'network:read:Web search')!.times, 1)
 })
 
@@ -146,7 +146,7 @@ test('command lines split only where a shell would', () => {
   const split = (line: string) => splitCommand(line)?.map((p) => p.text) ?? null
   assert.deepEqual(split('git commit -m "a && b; c" && npm test | tail -5 2>&1'), ['git commit -m "a && b; c"', 'npm test', 'tail -5 2>&1'])
   assert.deepEqual(split("echo 'a | b'; ls"), ["echo 'a | b'", 'ls'])
-  for (const hard of ['echo `id`', 'echo "$(id)"', '(cd x; ls)', 'echo "open', 'echo ok # ; ls', '# ls', 'echo x\\;ls', "echo $'a\\'; ls'", 'a'.repeat(20_000)]) assert.equal(split(hard), null, hard)
+  for (const hard of ['echo `id`', 'echo "$(id)"', '(cd x; ls)', 'echo "open', 'echo ok # ; ls', '# ls', 'echo hi\rls', 'echo x\\;ls', "echo $'a\\'; ls'", 'a'.repeat(20_000)]) assert.equal(split(hard), null, hard)
   assert.deepEqual(programsIn('git add . && git push'), { sure: ['git', 'git'], maybe: [] })
   // Only what must have run is certain.
   const sure = (line: string) => splitCommand(line)!.filter((p) => p.sure).map((p) => p.text)
@@ -266,6 +266,8 @@ test('anything it does not understand is counted, and nothing is called not seen
   change((t) => t.replaceAll('"name":"Bash"', '"name":"Shell"'))
   change((t) => t.replaceAll('"content":[', '"parts":['))
   change((t) => `${t}not json\n`)
+  change((t) => `${t}{`)
+  for (const days of [1, 31]) change((t) => t.replaceAll(/toolu_\d+/g, 'toolu_same'), [bash('git status', { answered: false, days }), { name: 'WebSearch', input: {} }])
   change((t) => t.replaceAll(ago(1), ago(-5)))
   change((t) => t.replaceAll('"type":"assistant"', '"type":"agent"'))
   change((t) => t.split('\n').map((l) => (l.includes('"type":"assistant"') ? '{' : l)).join('\n'))
@@ -293,7 +295,7 @@ test('a hidden rule, PowerShell spelling and searches', () => {
   // A rule whose text is hidden can't be compared.
   const hidden = answers(['Bash(TOKEN=abc git status)'], [bash('TOKEN=abc git status')]).filter((r) => r.grant.includes('hidden command'))
   assert.deepEqual(hidden.map((r) => r.answer), ['unknown'])
-  for (const command of ['get-content a.txt', 'gc a.txt']) assert.equal(row(answers(['PowerShell(Get-Content *)'], [{ name: 'PowerShell', input: { command } }]), 'command:run:PowerShell Get-Content *')!.answer, 'unknown', command)
+  for (const command of ['get-content a.txt', 'gc a.txt', 'gc a.txt # note']) assert.equal(row(answers(['PowerShell(Get-Content *)'], [{ name: 'PowerShell', input: { command } }]), 'command:run:PowerShell Get-Content *')!.answer, 'unknown', command)
   const env = { [`${PROJECT}/.env`]: 'KEY=1' }
   const grep = (input: object, name = 'Grep') => answers(['Read'], [{ name, input }], env)
   assert.equal(row(grep({ pattern: 'KEY', glob: '.env' }), 'secret:read:.env')!.answer, 'unknown')
@@ -305,17 +307,20 @@ test('a normal scan does not open a session that a settings file links to', () =
   const m = withRules(['WebSearch'], { [`${PROJECT}/.mcp.json`]: '{}' })
   const file = save(m, 'a.jsonl', lines(m.context.project, []))
   const real = guardedFs(m.root)
-  // Making a real link needs admin rights on Windows.
-  m.context.reader = new Reader({ ...real, realpathSync: (p) => (p.endsWith('.mcp.json') ? file : real.realpathSync(p)), readFileSync: (p) => (assert.doesNotMatch(p, /jsonl$/), real.readFileSync(p)) })
-  assert.match(JSON.stringify(scan(m.context, NOW).problems), /points to a past session/)
+  // Making a real link needs admin rights on Windows, which also has other names for the same file.
+  for (const name of [file, `${file}::$DATA`, `${file}.`, file.replace('a.jsonl', 'A~1.JSO')]) {
+    m.context.reader = new Reader({ ...real, realpathSync: (p) => (p.endsWith('.mcp.json') ? name : real.realpathSync(p)), readFileSync: (p) => (assert.doesNotMatch(p, /\.jso/i), real.readFileSync(p)) })
+    assert.match(JSON.stringify(scan(m.context, NOW).problems), /did not open it/, name)
+  }
 })
 
 test('huge and broken session files finish quickly', () => {
-  const m = withRules(['Bash(git status)', 'WebSearch'])
+  const m = withRules(['Bash(git status)', 'WebSearch', `Read(${'*a'.repeat(12)}Z)`])
+  save(m, 'd.jsonl', lines(m.context.project, [{ name: 'Read', input: { file_path: join(m.context.project, `${'a'.repeat(5000)}.txt`) } }]))
   save(m, 'a.jsonl', lines(m.context.project, [bash('git status;'.repeat(500_000)), bash('a*b'.repeat(500_000))]) + '\n'.repeat(5_000_000))
   save(m, 'c.jsonl', lines(m.context.project, Array.from({ length: 60 }, () => bash('ls|'.repeat(3299) + 'ls'))))
   save(m, 'b.jsonl', lines(m.context.project, []) + 'x\n'.repeat(2_000_000))
   const start = performance.now()
-  assert.equal(usedOf(m).sessions, 3)
+  assert.equal(usedOf(m).sessions, 4)
   assert.ok(performance.now() - start < 5000)
 })

@@ -144,7 +144,7 @@ export const codex: Adapter = {
       const at = normal(ctx, target)
       if (!/[*?]/.test(text)) return isInside(ctx, at, text) ? depth(text) : 0
       // Wildcards can name one file, so they count as exact as the file itself.
-      return new RegExp(`^${pathGlob(text)}(?:/.*)?$`).test(at) ? depth(at) : 0
+      return pathGlob(text)(at) ? depth(at) : 0
     }
 
     // --- What happens when something needs more than the sandbox gives ---

@@ -34,7 +34,9 @@ const SECRET_FILES = [
 export const isSecretFile = (path: string) => SECRET_FILES.some((r) => r.test(path.replaceAll('\\', '/')))
 
 /** Agents save past sessions as .jsonl. No settings file ends like that. */
-const isSession = (path: string) => /\.jsonl$/i.test(path)
+const isSession = (path: string) => /\.jsonl[. ]*$|~\d+\.jso$/i.test(path)
+/** Windows can also name a file's content as file::$DATA, which would get past every check on the name. */
+const isStream = (path: string) => /:\$[a-z_]+$/i.test(path)
 
 export class Reader {
   readonly #fs: ReadOnlyFs
@@ -60,6 +62,7 @@ export class Reader {
       if (isSecretFile(path) || isSecretFile(real)) {
         return { status: 'unreadable', why: own('It points to a secret file, so TraceGuard did not open it.') }
       }
+      if (isStream(path) || isStream(real)) return { status: 'unreadable', why: own('Its name points to the inside of another file, so TraceGuard did not open it.') }
       if (!session && (isSession(path) || isSession(real))) return { status: 'unreadable', why: own('It points to a past session, so TraceGuard did not open it.') }
       const stat = this.#fs.statSync(real)
       if (!stat.isFile()) return { status: 'unreadable', why: own('It is not a normal file.') }

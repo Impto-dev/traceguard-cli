@@ -56,7 +56,7 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
       const main = readFile(path.join(folder, file), folder)
       // Helper agents keep their own files.
       const helpers = path.join(folder, file.slice(0, -'.jsonl'.length), 'subagents')
-      const linked = ctx.reader.exists(helpers) !== false && ctx.reader.real(helpers) !== null && !staysIn(helpers, folder)
+      const linked = ctx.reader.exists(helpers) !== false && !staysIn(helpers, folder)
       if (linked) unreadable()
       const results = (linked ? [] : list(helpers)).filter((f) => f.endsWith('.jsonl')).map((f) => readFile(path.join(helpers, f), folder))
       if ([main, ...results].includes(true)) count.sessions++
@@ -106,6 +106,7 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
     const waiting = new Map<string, { use: Use | null; at: Date }>()
     /** Calls that were too old or already counted as unclear, so an answer to them is no surprise. */
     const passed = new Set<string>()
+    const repeated = new Set<string>()
     let active = false
     for (const { value, broken } of entries(read.text)) {
       if (broken) strange()
@@ -144,9 +145,10 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
           else {
             const same = waiting.get(id)
             // Two calls with one id: nobody can say which one the answer is for.
-            if (same) {
+            if (same || passed.has(id)) {
               strange()
-              if (same.use) onUse(same.use, same.at, false)
+              repeated.add(id)
+              if (same?.use) onUse(same.use, same.at, false)
             }
             waiting.set(id, { use, at })
           }
@@ -163,7 +165,7 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
           const decision = isObject(given) ? given.decision : given === undefined || given === null ? null : given
           if (decision === 'reject') continue
           // A call that failed may never have started.
-          const sure = (decision === 'accept' || decision === null) && (part.is_error === false || part.is_error === undefined || part.is_error === null)
+          const sure = !repeated.has(id) && (decision === 'accept' || decision === null) && (part.is_error === false || part.is_error === undefined || part.is_error === null)
           if (!sure) count.unknown++
           onUse(call.use, call.at, sure)
         }
@@ -188,8 +190,6 @@ function* entries(all: string): Generator<{ value?: Json; broken?: true }> {
     try {
       value = JSON.parse(line)
     } catch {
-      // The last line of a session that is still open can be half written.
-      if (stop === -1) return
       yield { broken: true }
       if (++broken >= MOST_BROKEN) return
       continue
