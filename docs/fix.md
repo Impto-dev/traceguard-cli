@@ -70,7 +70,7 @@ traceguard-cli compare before.json --project path/to/your/project
 
 It lists new risks, then what each agent can do more or less than before. `+` marks a setting that is new and `-` marks one that is gone.
 
-- **"TraceGuard can't tell if it gives more access"** can appear after you block a file while any command is still allowed. Fix the commands first.
+- **"TraceGuard can't tell if there is less"** can appear after you block a file while any command is still allowed. Fix the commands first.
 - A setting that may only have been overruled is not marked.
 - Save a new report after you update TraceGuard. Versions can read the same setting differently.
 - It can't see changes inside a hidden value.

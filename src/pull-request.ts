@@ -1,5 +1,5 @@
 // What a pull request changes, as a page for GitHub and as notes on the changed lines.
-import { byCause, LIMITS, marked, otherRisks, summary, type AccessChange, type Changes, type Direction } from './changes.ts'
+import { byCause, LIMITS, marked, notMore, otherRisks, summary, type AccessChange, type Changes, type Direction } from './changes.ts'
 import type { Report, Source } from './model.ts'
 import { joinWords } from './words.ts'
 
@@ -44,6 +44,7 @@ const doing = (name: string) => name.replace(/^Any shell command$/, 'Run any she
 
 function sentence(agent: string, c: AccessChange, many: boolean): string {
   const it = many ? 'these' : 'this'
+  if (notMore(c)) return c.now.state === 'unknown' ? `This gives ${agent} no extra access, but TraceGuard can't tell if ${agent} can still do ${it}.` : `${agent} can't do ${it} now. TraceGuard couldn't tell before.`
   if (c.direction === 'unclear') return `TraceGuard can't tell if ${agent} can do more here. Before: ${c.was.text}. Now: ${c.now.text}.`
   const was = { none: 'Before, it was not connected.', deny: 'Before, it was blocked.', ask: 'Before, it had to ask.', allow: c.was.sandboxed ? 'Before, only inside its sandbox.' : 'Before, it did not have to ask.', unknown: '' }[c.was.state ?? 'unknown']
   const now = {
@@ -153,7 +154,7 @@ export function pullRequestNotes(changes: Changes, where: Where): string[] {
     out.push(note(kind, removed && s ? `${text} The pull request removes ${s.says}.` : text, file, removed ? null : (s?.line ?? null)))
   }
   const access = (direction: Direction) => {
-    for (const group of groupsOf(changes, direction)) {
+    for (const group of groupsOf({ ...changes, access: changes.access.filter((c) => !notMore(c)) }, direction)) {
       const { agent: id, gone, added, sources, reason } = group[0]!
       const names = group.map((c) => doing(c.name))
       const list = joinWords(names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names)
@@ -171,4 +172,4 @@ export function pullRequestNotes(changes: Changes, where: Where): string[] {
 }
 
 /** Less access is fine. Anything that adds access, adds a risk or can't be judged needs a look. */
-export const needsLook = ({ access, newRisks }: Changes) => newRisks.length > 0 || access.some((c) => c.direction !== 'less')
+export const needsLook = ({ access, newRisks }: Changes) => newRisks.length > 0 || access.some((c) => c.direction !== 'less' && !notMore(c))
