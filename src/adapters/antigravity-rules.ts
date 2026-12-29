@@ -31,7 +31,7 @@ export function matchPath(ctx: ScanContext, rule: Rule, target: string): Match {
   if (rule.spec === '*') return 'yes'
   const spec = expand(ctx, rule.spec)
   const key = pathKey(ctx, target)
-  if (spec.includes('*')) return new RegExp(`^${pathGlob(pathKey(ctx, spec))}(?:/.*)?$`).test(key) ? 'maybe' : 'no'
+  if (spec.includes('*')) return pathGlob(pathKey(ctx, spec))(key) ? 'maybe' : 'no'
   return !under(key, pathKey(ctx, spec)) ? 'no' : spec === rule.spec ? 'yes' : 'maybe'
 }
 

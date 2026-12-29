@@ -3,7 +3,9 @@ import { isInside, isWindows, type ScanContext } from '../context.ts'
 import { grantId, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
 import { own, type Safe } from '../safe.ts'
 import { loadClaude, type Folder, type Mode, type ServerDef, type Settings } from './claude-load.ts'
-import { anyCommandRules, anySiteRules, commandRules, commandText, domainRules, fileRules, isIgnoredPathRule, mcpRules, samplePath, wholeTool, type List, type RuleEntry, type RuleSet } from './claude-rules.ts'
+import { anyCommandRules, anySiteRules, commandRules, commandText, coversCommand, domainRules, fileRules, isIgnoredPathRule, mcpRules, samplePath, wholeTool, type List, type RuleEntry, type RuleSet } from './claude-rules.ts'
+import { ranUnder } from '../commands.ts'
+import type { Use } from './claude-sessions.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
 
@@ -167,6 +169,14 @@ export const claude: Adapter = {
     }
 
     const grants: Grant[] = []
+    /** Which past uses fall under a grant, and the allow rules that give it. For the used report. */
+    const tests = new Map<string, (use: Use) => boolean | 'maybe'>()
+    const givenBy = new Map<string, RuleEntry[]>()
+    const track = (id: string, test: (use: Use) => boolean | 'maybe', entries: RuleEntry[] = []) => {
+      if (tests.has(id)) return
+      tests.set(id, test)
+      if (entries.length) givenBy.set(id, entries)
+    }
     const add = (kind: Kind, action: Action, target: Safe, v: Verdict, more: Partial<Grant> = {}) => {
       const id = grantId(AGENT, kind, action, target)
       if (grants.some((g) => g.id === id)) return id
@@ -183,6 +193,19 @@ export const claude: Adapter = {
     add('file', 'write', own('Project files'), withShell(toolVerdict('write', inside), shell.decision === 'allow' ? shell : null, anyShell))
     add('file', 'read', own('Files outside the project'), withShell(toolVerdict('read', outside), freeShell, anyShell))
     add('file', 'write', own('Files outside the project'), withShell(toolVerdict('write', outside), freeShell, anyShell))
+    const places = secretPlaces(ctx)
+    const secretAt = (file: string) => places.find((p) => (p.target === '.env' ? isInside(ctx, file, ctx.project) && /^\.env(\.|$)/i.test(path.basename(file)) : isInside(ctx, file, p.folder)))
+    /** Could this search have looked in the folder? */
+    const through = (use: Use, folder?: string | null) =>
+      use.kind === 'read' && use.search === true && (use.astray === true || (typeof folder === 'string' && (isInside(ctx, folder, use.path) || isInside(ctx, use.path, folder))))
+    for (const kind of ['read', 'write'] as const) {
+      const plain = (use: Use, test: (file: string) => boolean, folder?: string | null) =>
+        use.kind !== kind ? false : !(kind === 'read' && secretAt(use.path)) && test(use.path) ? true : through(use, folder) && 'maybe'
+      track(grantId(AGENT, 'file', kind, 'Project files'), (use) => plain(use, (file) => isInside(ctx, file, ctx.project), ctx.project))
+      track(grantId(AGENT, 'file', kind, 'Files outside the project'), (use) => plain(use, (file) => !inWorking(file)))
+      for (const f of folders) if (f.full) track(grantId(AGENT, 'file', kind, f.shown), (use) => plain(use, (file) => isInside(ctx, file, f.full!), f.full))
+    }
+    for (const p of places) track(grantId(AGENT, 'secret', 'read', p.target), (use) => use.kind === 'read' && (secretAt(use.path) === p || (through(use, p.target === '.env' ? ctx.project : p.folder) && 'maybe')))
     for (const f of folders) {
       if (!f.full) continue
       const target = path.join(f.full, 'traceguard-sample', 'file.txt')
@@ -190,7 +213,6 @@ export const claude: Adapter = {
       add('file', 'write', f.shown, withShell(toolVerdict('write', target), freeShell, anyShell))
     }
 
-    const places = secretPlaces(ctx)
     const hides = using.flatMap((s) => s.sandboxHides)
     for (const place of places) {
       const boxedShell = shell.decision === 'allow' && shell.sandboxed && !place.hiddenInClaudeSandbox && !hides.length ? shell : null
@@ -207,13 +229,15 @@ export const claude: Adapter = {
         if (covered.some((t) => fileRules(ctx, single, list, ['Read', 'Edit'], t, true).length)) continue
         const action = e.tool === 'Read' ? 'read' : 'write'
         const verdict = toolVerdict(action, samplePath(ctx, e.spec, e.anchor))
-        add('file', action, e.spec, withShell({ ...verdict, sources: unique([...verdict.sources, e.source]) }, freeShell, anyShell))
+        const id = add('file', action, e.spec, withShell({ ...verdict, sources: unique([...verdict.sources, e.source]) }, freeShell, anyShell))
+        track(id, (use) => use.kind === action && (fileRules(ctx, single, list, ['Read', 'Edit'], use.path, true).length > 0 || (use.search === true && 'maybe')))
       }
     }
 
     // --- Commands ---
-    add('command', 'run', own('Any shell command'), shell)
-    for (const tool of ['Bash', 'PowerShell']) {
+    const anyCommand = add('command', 'run', own('Any shell command'), shell)
+    track(anyCommand, (use) => use.kind === 'command', ['Bash', 'PowerShell'].flatMap((t) => anyCommandRules(rules, t)))
+    for (const tool of ['Bash', 'PowerShell'] as const) {
       for (const list of ['deny', 'ask', 'allow'] as const) {
         for (const e of rules[list]) {
           if (e.tool !== tool || e.spec === null || /^:?\*+$/.test(e.spec) || /^(run_in_background|dangerouslyDisableSandbox|command)\s*:/.test(e.spec)) continue
@@ -222,7 +246,16 @@ export const claude: Adapter = {
           const verdict = e.hidden
             ? decide(list === 'deny' ? [e] : [], list === 'ask' ? [e] : [], list === 'allow' ? [e] : [], () => base('command'), 'A rule allows it.')
             : decide(commandRules(rules, 'deny', tool, text), commandRules(rules, 'ask', tool, text), commandRules(rules, 'allow', tool, text), () => base('command'), 'A rule allows this command.')
-          add('command', 'run', own(tool === 'Bash' ? text : `PowerShell ${text}`), verdict)
+          const id = add('command', 'run', own(tool === 'Bash' ? text : `PowerShell ${text}`), verdict)
+          if (e.hidden) {
+            // Its text is gone, so any command could have been this one.
+            track(id, (use) => use.kind === 'command' && use.tool === tool && 'maybe')
+            continue
+          }
+          const same = rules.allow.filter((r) => r.tool === tool && r.spec !== null && commandText(r.spec) === text)
+          // Another rule that covers it too would keep it allowed.
+          const wider = rules.allow.some((r) => r.tool === tool && !same.includes(r) && r.spec !== null && !r.hidden && coversCommand(r.spec, text))
+          track(id, (use) => use.kind === 'command' && use.tool === tool && (use.text === null ? 'maybe' : ranUnder(text, use.text, tool, coversCommand)), wider ? [] : same)
         }
       }
     }
@@ -234,13 +267,14 @@ export const claude: Adapter = {
     const website: Verdict = !sending ? fetch
       : fetch.decision === 'allow' ? { ...fetch, sources: [...fetch.sources, ...sending.sources] }
       : { decision: 'allow', sources: sending.sources, confidence: sending.confidence, reason: freeShell ? 'Any command can run without asking, and commands such as curl can reach any site.' : 'A rule allows a command that can reach any site.' }
-    add('network', 'send', own('Any website'), website)
-    add('network', 'read', own('Web search'), decide(wholeTool(rules, 'deny', 'WebSearch'), wholeTool(rules, 'ask', 'WebSearch'), wholeTool(rules, 'allow', 'WebSearch'), () => base('other'), 'A rule allows web search.'))
+    track(add('network', 'send', own('Any website'), website), (use) => use.kind === 'site', sending ? [] : anySiteRules(rules, 'allow'))
+    track(add('network', 'read', own('Web search'), decide(wholeTool(rules, 'deny', 'WebSearch'), wholeTool(rules, 'ask', 'WebSearch'), wholeTool(rules, 'allow', 'WebSearch'), () => base('other'), 'A rule allows web search.')), (use) => use.kind === 'search', wholeTool(rules, 'allow', 'WebSearch'))
     for (const list of ['deny', 'ask', 'allow'] as const) {
       for (const e of rules[list]) {
         const domain = e.tool === 'WebFetch' && e.spec ? /^domain:(.+)$/.exec(e.spec)?.[1]?.toLowerCase() : undefined
         if (!domain || domain === '*') continue
-        add('network', 'send', own(domain), decide(domainRules(rules, 'deny', domain), domainRules(rules, 'ask', domain), domainRules(rules, 'allow', domain), () => base('other'), 'A rule allows this site.'))
+        const id = add('network', 'send', own(domain), decide(domainRules(rules, 'deny', domain), domainRules(rules, 'ask', domain), domainRules(rules, 'allow', domain), () => base('other'), 'A rule allows this site.'))
+        track(id, (use) => use.kind === 'site' && (domain.startsWith('*.') ? use.domain.endsWith(domain.slice(1)) : use.domain === domain), anySiteRules(rules, 'allow').length ? [] : domainRules(rules, 'allow', domain))
       }
     }
 
@@ -252,14 +286,15 @@ export const claude: Adapter = {
       const first = !seen.has(def.name)
       seen.add(def.name)
       const verdict = serverVerdict(def, same)
-      if (first) add('mcp', 'use', def.name, verdict)
+      if (first) track(add('mcp', 'use', def.name, verdict), (use) => use.kind === 'mcp' && def.key !== null && use.name.startsWith(`mcp__${def.key}__`), def.key ? mcpRules(rules, 'allow', def.key) : [])
       servers.push({ name: def.name, grant: grantId(AGENT, 'mcp', 'use', def.name), active: first && verdict.decision !== 'deny', source: def.source, pkg: def.pkg, secrets: def.secrets })
       if (!first || !def.key || verdict.decision === 'deny') continue
       for (const list of ['deny', 'ask', 'allow'] as const) {
         for (const e of rules[list]) {
           const tool = e.tool.startsWith(`mcp__${def.key}__`) ? e.tool.slice(def.key.length + 7) : ''
           if (tool === '' || tool === '*' || e.spec !== null) continue
-          add('mcp', 'use', own(`${def.name}: ${tool}`), decide(mcpRules(rules, 'deny', def.key, tool), mcpRules(rules, 'ask', def.key, tool), mcpRules(rules, 'allow', def.key, tool), () => verdict, 'A rule allows this tool.'))
+          const id = add('mcp', 'use', own(`${def.name}: ${tool}`), decide(mcpRules(rules, 'deny', def.key, tool), mcpRules(rules, 'ask', def.key, tool), mcpRules(rules, 'allow', def.key, tool), () => verdict, 'A rule allows this tool.'))
+          track(id, (use) => use.kind === 'mcp' && use.name === `mcp__${def.key}__${tool}`, verdict.decision === 'allow' ? [] : rules.allow.filter((r) => r.tool === e.tool && r.spec === null))
         }
       }
     }
@@ -379,6 +414,30 @@ export const claude: Adapter = {
       },
       problems: files.problems,
       cannotSee: limits(all),
+      usage: {
+        match: (use) => [...tests].flatMap(([id, test]) => {
+          const ran = test(use)
+          return ran ? [[id, ran] as [string, true | 'maybe']] : []
+        }),
+        remove(id) {
+          const entries = givenBy.get(id)
+          // Without the rule, the starting mode decides. Only offer this when that means asking or refusing.
+          const next = base(id === anyCommand || id.includes(':command:') ? 'command' : 'other').decision
+          if (!entries || (next !== 'ask' && next !== 'deny') || (id !== anyCommand && id.includes(':command:') && shell.decision === 'allow')) return null
+          const changes = swap(entries, [])
+          return fix("Take it out if you don't need it", `${several(changes)}${next === 'ask' ? 'Claude Code will ask first the next time it needs this.' : 'Claude Code will be refused the next time it needs this.'}`, changes)
+        },
+        narrow(programs) {
+          const lines = (['Bash', 'PowerShell'] as const).flatMap((tool) => programs[tool].map((p) => `"${tool}(${p} *)"`))
+          const given = shellRules()
+          if (shell.decision !== 'allow' || !given.length || mode === 'bypassPermissions' || mode === 'auto') return null
+          // Never allow something new: not in a file that didn't allow it, and not for a shell that wasn't open.
+          const open = (tool: string) => given.some((e) => e.tool === tool && (e.spec === null || /^:?\*+$/.test(e.spec)))
+          if (new Set(given.map((e) => e.source.file)).size > 1 || (['Bash', 'PowerShell'] as const).some((tool) => programs[tool].length && !open(tool))) return null
+          const changes = [...swap(given, lines), ...askChange()]
+          return fix('Allow only the programs it ran', `${several(changes)}${rest('Other commands')} Scripts that these programs start can still do anything.`, changes)
+        },
+      },
     }
   },
 }

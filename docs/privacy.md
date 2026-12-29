@@ -10,10 +10,18 @@
 
 If the project is part of a larger repository, it also checks the folders above it, up to the top of the repository.
 
+## Past sessions, only if you ask
+
+The **Used** tab and `scan --used` read past Claude Code sessions of the project you scan, from the last 30 days. They are in `~/.claude/projects`. No session file is opened until you press **Read past sessions** or use `--used`. The tab is off again when you close or refresh the page, and a report saved from the page leaves it out. `--used --json` includes it.
+
+It uses only which tools ran, on what, when, and whether they were allowed and worked. Your messages, the replies and the results are in the same files, so they are in memory while a file is read, but they are not used, shown or kept. The report shows counts, dates and the names of well-known programs such as `git`, from a list built into TraceGuard. It never shows any other word from a command, or a path or address from a session. Nothing is saved or sent.
+
+If a settings file is a link to a session file, TraceGuard doesn't open it. It can't notice a hard link, which makes one file appear in two places.
+
 ## What it never does
 
 - **Open secret files.** For `.env` files, private keys, cloud credentials and Codex's `auth.json`, it only checks that they exist.
-- **Show a secret.** It hides values as soon as it reads a settings file, and shows only the type, file and line.
+- **Show a secret.** It hides values as soon as it reads a file, and shows only the type, file and line.
 - **Change anything.** It writes no files. A report is saved only if you save it yourself. A saved report that you choose in the dashboard is read inside the page and forgotten when you close it.
 - **Run what it finds.** It never starts an MCP server, a hook or a command from your settings. The only program it starts is your browser.
 

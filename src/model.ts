@@ -106,6 +106,29 @@ export interface Headline {
   why: Safe
 }
 
+/** One allowed thing, and whether past sessions show it being used. */
+export interface UsedRow {
+  grant: string
+  /** "not-seen" is only about the sessions that were read. It never means unused. */
+  answer: 'used' | 'not-seen' | 'unknown'
+  times: number
+  last: string | null
+  fix: Fix | null
+}
+
+/** What one agent did in past sessions of this project. Counts only. */
+export interface Used {
+  agent: AgentId
+  days: number
+  sessions: number
+  unreadable: number
+  unknown: number
+  commands: number
+  /** The only programs its commands started. Empty when that isn't certain. */
+  programs: Safe[]
+  rows: UsedRow[]
+}
+
 export interface Report {
   schemaVersion: typeof SCHEMA_VERSION
   tool: { name: 'traceguard-cli'; version: string }
@@ -118,6 +141,8 @@ export interface Report {
   problems: Problem[]
   /** What a scan of files can never see. */
   cannotSee: { agent: AgentId; text: Safe }[]
+  /** Only there when someone asked to read past sessions. */
+  used?: Used[]
 }
 
 /** Its own row, because Antigravity CLI treats it as open. */

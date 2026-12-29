@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { sessionFolder } from '../src/adapters/claude-sessions.ts'
 import { leaked, leakSamples } from './leaks.ts'
 import { machine, samples, type Machine } from './samples.ts'
 
@@ -28,11 +29,20 @@ for (const platform of ['linux', 'win32'] as const) {
   for (const { name, sample, secrets } of leakSamples(marker)) {
     test(`${name} on ${platform}: no secret shown, no file changed, nothing started`, () => {
       const m = machine({ ...sample, platform })
+      const past = join(m.context.home, '.claude', 'projects', sessionFolder(m.context.project))
+      mkdirSync(past, { recursive: true })
+      const at = { cwd: m.context.project, timestamp: new Date().toISOString() }
+      const everything = Object.values(secrets).join(' ')
+      writeFileSync(join(past, 'a.jsonl'), [
+        { type: 'user', ...at, message: { content: everything } },
+        { type: 'assistant', ...at, message: { content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: { command: `git push ${everything}` } }] } },
+        { type: 'user', ...at, permissionDecision: { decision: 'accept', reason: everything }, message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: everything }] } },
+      ].map((l) => JSON.stringify(l)).join('\n'))
       const saved = join(m.root, 'before.json')
       writeFileSync(saved, run(m, 'scan', '--json').stdout)
       const before = snapshot(m.root)
       let shown = ''
-      for (const args of [['scan'], ['scan', '--no-open'], ['scan', '--json'], ['compare', saved]]) {
+      for (const args of [['scan'], ['scan', '--no-open'], ['scan', '--json'], ['scan', '--used'], ['scan', '--used', '--json'], ['compare', saved]]) {
         const r = run(m, ...args)
         assert.equal(r.status, 0, r.stderr)
         assert.ok(r.stdout.length > (args[0] === 'compare' ? 200 : 500))
@@ -86,7 +96,7 @@ test('compare works on what scan --json saved, and only for the same folder', ()
 test('exit codes and messages', () => {
   const m = machine(samples.claudeRisky)
   assert.equal(run(m, 'scan').status, 0)
-  for (const args of [['scan', '--project', 'missing-folder'], ['scan', '--what'], ['delete'], ['scan', 'extra'], ['compare'], ['compare', 'extra'], ['compare', 'extra', 'what'], ['compare', 'extra', '--json']]) {
+  for (const args of [['scan', '--project', 'missing-folder'], ['scan', '--what'], ['delete'], ['scan', 'extra'], ['compare'], ['compare', 'extra'], ['compare', 'extra', 'what'], ['compare', 'extra', '--json'], ['compare', 'extra', '--used']]) {
     const r = run(m, ...args)
     assert.equal(r.status, 1, args.join(' '))
     assert.equal(r.stdout, '')

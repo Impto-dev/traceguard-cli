@@ -37,6 +37,7 @@ It prints a report, then opens the same results in your browser. Press Ctrl+C in
 | `--project <path>` | Chooses the folder to scan. The default is the current folder. |
 | `--no-open` | Prints the report only. The default when output isn't a terminal. |
 | `--json` | Prints only [JSON](report.md#use-the-json). |
+| `--used` | Also shows [what Claude Code used](report.md#see-what-was-used) in past sessions. Doesn't open your browser. |
 
 ## 3. Read it
 

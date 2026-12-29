@@ -1,6 +1,7 @@
 import type { ScanContext } from '../context.ts'
 import type { AgentId, AgentSummary, Change, Fix, Grant, Problem, Source } from '../model.ts'
 import type { Safe, SecretType } from '../safe.ts'
+import type { Use } from './claude-sessions.ts'
 import type { PackageUse } from './servers.ts'
 
 /** An MCP server found in a config file. */
@@ -43,6 +44,16 @@ export interface AgentFixes {
   unattended(): Fix
 }
 
+/** Lets past sessions be compared with the grants, using the agent's own rules. */
+export interface Usage {
+  /** The grants that one use falls under, by id. "maybe" when the session doesn't settle it. */
+  match(use: Use): [string, true | 'maybe'][]
+  /** A fix that takes one unused grant away. Null when no single rule gives it. */
+  remove(grant: string): Fix | null
+  /** A fix that allows only these programs. Null when no rule allows every command. */
+  narrow(programs: { Bash: Safe[]; PowerShell: Safe[] }): Fix | null
+}
+
 export interface AgentScan {
   summary: AgentSummary
   grants: Grant[]
@@ -50,6 +61,8 @@ export interface AgentScan {
   fixes: AgentFixes
   problems: Problem[]
   cannotSee: Safe[]
+  /** Missing when TraceGuard can't read this agent's sessions. */
+  usage?: Usage
 }
 
 /** To support another tool, write one of these. */

@@ -4,9 +4,10 @@
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core'
 import type { AppBase, makeApp as Make } from '../src/app.ts'
+import type { ScanContext } from '../src/context.ts'
 import { Lifetime } from '../src/lifetime.ts'
 import type { Report } from '../src/model.ts'
-import { scan } from '../src/scan.ts'
+import { scan, scanUsed } from '../src/scan.ts'
 import type { Dashboard, startServer as Start } from '../src/server.ts'
 import { machine, type Sample } from './samples.ts'
 
@@ -38,9 +39,10 @@ const running = new Set<Dashboard>()
 /** A failed test can leave its server running, which would keep the whole run alive. */
 export const closeAll = () => Promise.all([...running].map((s) => s.close()))
 
-export async function open(browser: Browser, sample: Sample, options: BrowserContextOptions = {}, rescan?: () => Report): Promise<Opened> {
+export async function open(browser: Browser, sample: Sample, options: BrowserContextOptions = {}, rescan?: () => Report, prepare?: (context: ScanContext) => void): Promise<Opened> {
   const { context } = machine({ platform: 'linux', ...sample })
-  const server = await startServer({ report: scan(context), rescan: rescan ?? (() => scan(context)) })
+  prepare?.(context)
+  const server = await startServer({ report: scan(context), rescan: rescan ?? (() => scan(context)), used: () => scanUsed(context) })
   return show(browser, server, options)
 }
 

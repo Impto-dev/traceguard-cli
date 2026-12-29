@@ -17,17 +17,64 @@ export type RuleSet = Record<List, RuleEntry[]>
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const glob = (pattern: string) => new RegExp(`^${pattern.split('*').map(escape).join('.*')}$`)
 
-/** A path pattern as a regular expression: * stays in one folder, ** crosses them. */
-export function pathGlob(text: string): string {
-  let body = ''
-  for (let i = 0; i < text.length; ) {
-    if (text.startsWith('**/', i)) (body += '(?:.*/)?'), (i += 3)
-    else if (text.startsWith('**', i)) (body += '.*'), (i += 2)
-    else if (text[i] === '*') (body += '[^/]*'), i++
-    else if (text[i] === '?') (body += '[^/]'), i++
-    else body += escape(text[i++]!)
+/** The same test without a regular expression, which could take very long on a long command. */
+function stars(pattern: string, text: string): boolean {
+  const [first, ...rest] = pattern.split('*') as [string, ...string[]]
+  const last = rest.pop()
+  if (last === undefined) return text === first
+  if (!text.startsWith(first)) return false
+  let at = first.length
+  for (const piece of rest) {
+    const found = text.indexOf(piece, at)
+    if (found === -1) return false
+    at = found + piece.length
   }
-  return body
+  return text.length - last.length >= at && text.endsWith(last)
+}
+
+/**
+ * Tests a path against a pattern: * stays in one folder, ** crosses them. What is below a match counts too.
+ * It follows every possibility at once instead of using a regular expression, so no pattern can make it hang.
+ */
+export function pathGlob(pattern: string, anyDepth = false): (path: string) => boolean {
+  const steps: string[] = anyDepth ? ['**/'] : []
+  for (let i = 0; i < pattern.length; ) {
+    const step = pattern.startsWith('**/', i) ? '**/' : pattern.startsWith('**', i) ? '**' : pattern[i]!
+    // Two in a row mean the same as one.
+    if (!(step.startsWith('*') && steps.at(-1) === step)) steps.push(step)
+    i += step.length
+  }
+  const end = steps.length
+  return (path) => {
+    // Which steps could come next, and which "**/" are part way through a folder name.
+    let next = new Set<number>()
+    let inside = new Set<number>()
+    const reach = (set: Set<number>, step: number) => {
+      for (; !set.has(step); step++) {
+        set.add(step)
+        if (!steps[step]?.startsWith('*')) return
+      }
+    }
+    reach(next, 0)
+    for (const c of path.split('')) {
+      if (c === '/' && next.has(end)) return true
+      const [after, within] = [new Set<number>(), new Set<number>()]
+      const deep = (step: number) => {
+        within.add(step)
+        if (c === '/') reach(after, step + 1)
+      }
+      for (const step of inside) deep(step)
+      for (const step of next) {
+        const what = steps[step]
+        if (what === '**/') deep(step)
+        else if (what === '**' || (what === '*' && c !== '/')) reach(after, step)
+        else if (what === c || (what === '?' && c !== '/')) reach(after, step + 1)
+      }
+      if (after.size + within.size === 0) return false
+      ;[next, inside] = [after, within]
+    }
+    return next.has(end)
+  }
 }
 
 /** Claude Code compares paths in POSIX form, so C:\x becomes /c/x. */
@@ -52,8 +99,11 @@ function pathMatcher(ctx: ScanContext, spec: string, anchor: string, list: List)
   }
   text = text.replace(/\/$/, '')
   if (text === '' || text === '.') return (target) => posix(ctx, target).startsWith(`${base}/`)
-  const regex = new RegExp(`^${escape(base)}/${anyDepth ? '(?:.*/)?' : ''}${pathGlob(text)}(?:/.*)?$`)
-  return (target) => regex.test(posix(ctx, target))
+  const matches = pathGlob(text, anyDepth)
+  return (target) => {
+    const at = posix(ctx, target)
+    return at.startsWith(`${base}/`) && matches(at.slice(base.length + 1))
+  }
 }
 
 /** Does this rule name the tool? Ask and deny rules may use wildcards in the name. */
@@ -126,6 +176,12 @@ export function commandRules(set: RuleSet, list: List, tool: string, text: strin
     // A trailing " *" also matches the command with nothing after it.
     return glob(own).test(text) || (own.endsWith(' *') && !own.slice(0, -2).includes('*') && own.slice(0, -2) === text)
   })
+}
+
+/** Does this command rule cover one real command? */
+export function coversCommand(spec: string, command: string): boolean {
+  const own = commandText(spec)
+  return stars(own, command) || (own.endsWith(' *') && !own.slice(0, -2).includes('*') && own.slice(0, -2) === command)
 }
 
 export function domainRules(set: RuleSet, list: List, domain: string): RuleEntry[] {
