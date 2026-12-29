@@ -27,7 +27,7 @@ body:
     id: system
     attributes:
       label: System and versions
-      placeholder: Windows 11, Node 24, TraceGuard 0.3.2
+      placeholder: Windows 11, Node 24, TraceGuard 0.3.3
     validations:
       required: true
   - type: checkboxes
