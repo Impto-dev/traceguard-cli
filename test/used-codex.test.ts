@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { constants, zstdCompressSync } from 'node:zlib'
 import { readCodexSessions } from '../src/adapters/codex-sessions.ts'
 import { main } from '../src/main.ts'
-import { Reader } from '../src/reader.ts'
+import { isWhole, Reader } from '../src/reader.ts'
 import { scan, scanUsed } from '../src/scan.ts'
 import { applyFix, looser } from './apply.ts'
 import { bash, change, codexLines, command, mcp, packed, saveCodex, search, type Item, type Shape } from './codex-sessions.ts'
@@ -128,7 +129,7 @@ test('a script that takes a while is fine once it ends', () => {
 test('anything it does not understand in Codex is never "not seen"', () => {
   const p = codex().context.project
   const good = lines(p, [search])
-  const cases: Record<string, string | Buffer> = {
+  const cases: Record<string, string> = {
     'old format': lines(p, [search], { meta: { history_mode: 'legacy' } }),
     'no format': lines(p, [search], { meta: { history_mode: undefined } }),
     'new item': lines(p, [{ type: 'NewThing' }]),
@@ -141,15 +142,24 @@ test('anything it does not understand in Codex is never "not seen"', () => {
     'no folder': lines(p, [search], { meta: { cwd: undefined } }),
     'long folder': lines(p, [search], { meta: { cwd: `/${'/'.repeat(200_000)}x` } }),
     'time to come': lines(p, [search], { days: -5 }),
-    'packed and cut short': packed(good.repeat(50)).subarray(0, -20),
-    'packed badly': Buffer.from('zebra'),
+    'packed and cut short': good.repeat(50),
+    'packed badly': good,
+    'packed in two parts': good,
+    'packed with more after it': good,
     'another shell': lines(p, [command('git push', { command: ['cmd.exe', '/c', 'git push'] })]),
+  }
+  const packs: Record<string, (file: Buffer) => Buffer> = {
+    'packed and cut short': (file) => file.subarray(0, -20),
+    'packed badly': () => Buffer.from('zebra'),
+    'packed in two parts': (file) => Buffer.concat([file, file]),
+    'packed with more after it': (file) => Buffer.concat([file, Buffer.from('zebra')]),
   }
   for (const [name, text] of Object.entries(cases)) {
     const m = codex()
     // Same made-up folder name, but each machine has its own root.
     const swap = (t: string) => t.replaceAll(JSON.stringify(p).slice(1, -1), JSON.stringify(m.context.project).slice(1, -1))
-    save(m, 'a', typeof text === 'string' ? swap(text) : text)
+    const pack = packs[name]
+    save(m, 'a', pack ? pack(packed(swap(text))) : swap(text))
     save(m, 'z', lines(m.context.project, [mcp('notes', 'add')]))
     assert.equal(answer(m, PUSH), 'unknown', name)
     assert.equal(answer(m, NOTES), 'used', name)
@@ -238,6 +248,17 @@ test('both agents are shown when both are used', () => {
   assert.deepEqual(scanUsed(m.context, NOW).used!.map((u) => [u.agent, u.sessions]), [['claude-code', 0], ['codex', 1]])
   rmSync(join(m.context.home, '.codex', 'sessions'), { recursive: true })
   assert.equal(usedOf(m).sessions, 0)
+})
+
+test('a packed file is whole only with every byte', () => {
+  for (const text of ['', 'a', 'a'.repeat(3_000_000), Array.from({ length: 200_000 }, (_, i) => `${i * 7919}`).join('\n')]) {
+    for (const checksum of [0, 1]) {
+      const file = zstdCompressSync(text, { params: { [constants.ZSTD_c_checksumFlag]: checksum } })
+      assert.equal(isWhole(file), true)
+      for (const cut of [1, 2, 5, file.length - 5]) if (cut < file.length) assert.equal(isWhole(file.subarray(0, -cut)), false, `${text.length} ${cut}`)
+      assert.equal(isWhole(Buffer.concat([file, Buffer.from('x')])), false)
+    }
+  }
 })
 
 test('hostile Codex sessions end quickly', () => {

@@ -137,8 +137,9 @@ export class Reader {
       given = first.length
       yield first
     }
-    // This fails if the file was cut short.
-    const all = zlib.zstdDecompressSync(Buffer.concat(packed), { maxOutputLength: MAX_UNPACKED })
+    const whole = Buffer.concat(packed)
+    if (!isWhole(whole)) throw Object.assign(new Error(), { code: 'TRACEGUARD_CUT_SHORT' })
+    const all = zlib.zstdDecompressSync(whole, { maxOutputLength: MAX_UNPACKED })
     for (; given < all.length; given += 1024 * 1024) yield all.subarray(given, given + 1024 * 1024)
   }
 
@@ -209,6 +210,26 @@ export class Reader {
       return code === 'ENOENT' || code === 'ENOTDIR' ? [] : null
     }
   }
+}
+
+/**
+ * Is this exactly one complete zstd frame? Node 22 says nothing when a file was cut short, or when more follows the
+ * first frame. This only follows the sizes in the format (RFC 8878), without unpacking anything.
+ */
+export function isWhole(file: Buffer): boolean {
+  if (file.length < 6 || file.readUInt32LE(0) !== 0xfd2fb528) return false
+  const about = file[4]!
+  const single = (about >> 5) & 1
+  const sizeBytes = [single, 2, 4, 8][about >> 6]!
+  let at = 5 + (single ? 0 : 1) + [0, 1, 2, 4][about & 3]! + sizeBytes
+  for (let last = false; !last; ) {
+    if (at + 3 > file.length) return false
+    const block = file.readUIntLE(at, 3)
+    last = (block & 1) === 1
+    // A block of one repeated byte holds only that byte.
+    at += 3 + (((block >> 1) & 3) === 1 ? 1 : block >> 3)
+  }
+  return at + ((about >> 2) & 1) * 4 === file.length
 }
 
 function failed(error: unknown): Exclude<ReadResult, { status: 'ok' }> {
