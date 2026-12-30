@@ -17,7 +17,8 @@ const MORE = '…'
 
 /** A token inside a longer word, or in small letters, which the usual check could take for a name. */
 const TOKEN_INSIDE = /(gh[pousr]_|github_pat_|glpat-|xox[a-z]-|npm_|hf_|shpat_|dop_v1_|lin_api_)[a-z0-9_-]{8,}|(akia|asia)[0-9a-z]{12,}|aiza[\w-]{20,}|(sk|pk|rk)[-_](live|test|ant|proj)[-_][\w-]{8,}/i
-const clean = (text: string) => !looksSecret(text) && !TOKEN_INSIDE.test(text)
+/** The usual check starts at the start of a word, and an underscore doesn't end one. So it looks again after each. */
+const clean = (text: string) => !looksSecret(text) && !TOKEN_INSIDE.test(text) && ![...text.matchAll(/_+(?=[a-z0-9])/gi)].some((m) => looksSecret(text.slice(m.index + m[0].length)))
 
 /** The name of a file, a site or a tool, or null. Written in a new string, so nothing longer stays in memory. */
 function plain(raw: string): Safe | null {
@@ -46,6 +47,10 @@ SUBCOMMANDS.pip3 = SUBCOMMANDS.pip!
 /** Programs that only take files and folders. */
 const FILES = new Set(`ls dir cd pwd mkdir rmdir rm mv cp cat head tail wc touch tree stat du
   get-childitem get-content get-item set-location get-location test-path new-item remove-item copy-item move-item resolve-path`.split(/\s+/))
+/** Short options of those programs that take a value. */
+const TAKES_VALUE: Record<string, RegExp> = { head: /[nc]$/, tail: /[ncs]$/, stat: /[cft]$/, touch: /[dtrA]$/, cp: /[tS]$/, mv: /[tS]$/, mkdir: /m$/, ls: /[IwT]$/, tree: /[LPIoHT]$/, du: /[dBtX]$/ }
+/** Options in PowerShell that are followed by a file name, or by nothing. */
+const FILE_OPTION = /^-(path|literalpath|destination|recurse|force|file|directory|name)$/i
 /** These run a file. What comes after it is for that file, and could be anything. */
 const RUNS_FILE = new Set(['node', 'python', 'python3', 'py', 'tsx', 'deno', 'ruby', 'php', 'perl', 'bash', 'sh', 'pwsh', 'powershell'])
 /** The name of a file or folder, with no letters that mean something to a shell, and no site or account in front. */
@@ -81,9 +86,11 @@ function shownPart(part: string): string {
   if (!FILES.has(program)) return known ? `${known}${rest(0)}` : MORE
   const out: string[] = [known ?? program]
   for (const [i, w] of (simple ? given : []).slice(0, MOST_WORDS).entries()) {
-    // A long option can have any value after it. So can a short one, unless a file name follows.
-    if (w.startsWith('--') || !isFileName(w) || (i > 0 && /^-[a-z]$/i.test(given[i - 1]!) && !/[./\\]/.test(w))) return [...out, MORE].join(' ')
+    // Any other option could have a value after it, and that could be anything.
+    const option = w.startsWith('-') && !/^-\d+$/.test(w)
+    if (!isFileName(w) || (option && !FILE_OPTION.test(w) && !/^-[a-z]{1,4}$/i.test(w))) return [...out, MORE].join(' ')
     out.push(w)
+    if (option && !FILE_OPTION.test(w) && TAKES_VALUE[program]?.test(w) && i + 1 < given.length) return [...out, MORE].join(' ')
   }
   if (out.length - 1 < given.length) out.push(MORE)
   return out.join(' ')
@@ -120,8 +127,12 @@ const ALONE: Record<string, RegExp> = {
   wget: /^(-(q|v|c|r|N|nv|nc|np|S|4|6)|--(quiet|verbose|no-verbose|continue|recursive|spider|no-check-certificate))$/,
 }
 /** Options whose value can be an address that is not where it goes. */
-const OTHER_ADDRESS = /^(-[xeoOHAdFTubcKU]|--(proxy|preproxy|referer|referrer|output|output-document|header|user-agent|data[\w-]*|form|cookie[\w-]*|config|cacert|cert|key|user|post-data|body-data)|-(proxy|headers|body|outfile|referer))$/
-const SSH_VALUE = /^-[bcDEeFIiJLlmOopQRSWw]$/
+const OTHER_ADDRESS = /^(-[xeoOHAdFTubcKU]|--(proxy|preproxy|referer|referrer|output|output-document|header|user-agent|data[\w-]*|form|cookie[\w-]*|config|cacert|cert|key|user|post-data|body-data))$/
+/** The same in PowerShell, where capital letters don't matter. */
+const OTHER_POWERSHELL = /^-(proxy|headers|body|outfile|infile|referer|useragent|contenttype|method|form)$/i
+/** In curl, short options can be written together, and the last one can take a value. */
+const OTHER_TOGETHER = /^-[a-zA-Z#0-9]*[xeoHAdFTubcKUXmwCEPQrtyYz]$/
+const SSH_VALUE: Record<string, RegExp> = { ssh: /^-[bBcDEeFIiJLlmOopQRSWw]$/, sftp: /^-[BbcDFiJloPRSsX]$/, nc: /^-[iIopqsTwXxVm]$/ }
 
 export const isSecret = (file: string) => isSecretFile(file) && !EXAMPLE.test(file)
 
@@ -129,8 +140,8 @@ export const isSecret = (file: string) => isSecretFile(file) && !EXAMPLE.test(fi
 function targets(program: string, given: string[]): { site: Safe | null; here: boolean }[] {
   const site = (host: string) => ({ site: /^[\w.-]{1,253}$/.test(host) ? plain(host) : null, here: HERE.test(host) })
   if (/^(ssh|sftp|ftp|nc|ncat|netcat)$/.test(program)) {
-    const first = given.find((g, i) => !g.startsWith('-') && !SSH_VALUE.test(given[i - 1] ?? ''))
-    return first === undefined ? [] : [site(first.replace(/^.*@/, '').replace(/:.*$/, ''))]
+    const first = given.find((g, i) => !g.startsWith('-') && !(SSH_VALUE[program] ?? SSH_VALUE.nc!).test(given[i - 1] ?? ''))
+    return first === undefined ? [] : [site(first.replace(/^.*@/, '').replace(/^([^:]*):[^:]*$/, '$1'))]
   }
   if (/^(scp|rsync)$/.test(program)) return given.flatMap((g) => /^(?:[^@/\\\s]*@)?([^:/\\\s]{2,}):/.exec(g)?.[1] ?? []).map(site)
   const out: ReturnType<typeof site>[] = []
@@ -139,7 +150,8 @@ function targets(program: string, given: string[]): { site: Safe | null; here: b
     const address = /^(?:--url=)?(?:https?|ftps?|sftp|wss?):\/\/(?:[^@/?#\s]*@)?(\[[\d:a-f]+\]|[^:/?#\s]+)/i.exec(g)?.[1]
     if (address) {
       // -O means something else in curl, where it takes no value.
-      if (!OTHER_ADDRESS.test(before) || ALONE[program]?.test(before)) out.push(site(address))
+      const value = OTHER_ADDRESS.test(before) || OTHER_POWERSHELL.test(before) || (program === 'curl' && OTHER_TOGETHER.test(before))
+      if (!value || ALONE[program]?.test(before)) out.push(site(address))
       continue
     }
     const host = /^((?:[\w-]+\.)+[a-z]{2,}|localhost|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#].*)?$/i.exec(g)?.[1]
@@ -153,7 +165,7 @@ function doing(text: string, shell: Shell): { opened: boolean; sent: boolean; bo
   const split = splitCommand(text, shell)
   // Too complicated to split, so this only has a rough look at the start.
   const parts = split?.map((p) => p.text) ?? text.slice(0, 4000).split(/&&|\|\||[;|&\n(){}]/)
-  // Only a line joined by nothing but && fails when any part of it does.
+  // Only a line joined by nothing but && fails when any part of it does. In the background nobody knows.
   const joins = text.replace(/"[^"]*"|'[^']*'/g, '').replace(/\d?>&\d?|&>/g, '').replace(/&&/g, '')
   let [opened, sent, both] = [false, false, false]
   for (const part of parts) {
@@ -166,7 +178,7 @@ function doing(text: string, shell: Shell): { opened: boolean; sent: boolean; bo
     // Only what comes after opening it can carry it.
     both ||= sends && opened
   }
-  return { opened, sent, both, doubt: (opened || sent) && (!split || (parts.length > 1 && (shell === 'PowerShell' || /[;|&\n]/.test(joins.trim())))) }
+  return { opened, sent, both, doubt: (opened || sent) && (!split || joins.includes('&') || (parts.length > 1 && (shell === 'PowerShell' || /[;|\n]/.test(joins.trim())))) }
 }
 
 export function shownStep(ctx: ScanContext, places: SecretPlace[], use: Use): Omit<Step, 'at' | 'outcome'> {
