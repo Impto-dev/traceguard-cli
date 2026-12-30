@@ -140,15 +140,18 @@ export interface Step {
   outcome: 'done' | 'unclear' | 'refused'
   outside?: true
   secret?: true
-  /** A command that can send things to any site. */
+  /** It reached another computer, as far as its words show. */
   sends?: true
+  /** One command that opened a secret file and then reached another computer. */
+  both?: true
 }
 export interface Session {
   agent: AgentId
   start: string
   end: string
   counts: Record<StepKind, number>
-  /** The steps that stand out come first when there are too many to keep. */
+  /** How often something was refused. */
+  refused: number
   steps: Step[]
   /** Steps that were counted but not kept. */
   left: number

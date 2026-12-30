@@ -69,7 +69,7 @@ describe('Timeline', { concurrency: 4 }, () => {
     const o = await open(browser, sample, {}, undefined, past)
     await read(o.page)
     assert.equal(await o.page.innerText('h1'), 'Three things stand out in this session.')
-    assert.deepEqual(await o.page.locator('.stand h2').allInnerTexts(), ['It opened a secret file, then it went online', 'It changed a file outside the project', 'Something was refused'])
+    assert.deepEqual(await o.page.locator('.stand h2').allInnerTexts(), ['It opened a secret file, then went online', 'It changed a file outside the project', 'Something was refused'])
     assert.equal(await o.page.locator('.risk').count(), 1)
     assert.match(await o.page.locator('.stand').first().innerText(), /\.env[\s\S]*curl https:\/\/api\.example\.com/)
     assert.deepEqual(await o.page.locator('section:last-of-type summary').allInnerTexts(), ['Read files 1 time', 'Changed files 1 time', 'Ran 3 commands'])
@@ -79,6 +79,45 @@ describe('Timeline', { concurrency: 4 }, () => {
     await o.page.click('.picks button')
     assert.equal(await o.page.innerText('h1'), 'Nothing stands out in this session.')
     assert.equal(await o.page.locator('.picks b').count(), 1)
+    assert.deepEqual(o.trouble, [])
+    await o.close()
+  })
+
+  test('when TraceGuard stops, nothing from a session stays on the page', async () => {
+    const o = await open(browser, sample, {}, undefined, past)
+    await read(o.page)
+    await o.server.close()
+    await o.page.click('#rescan')
+    await o.page.waitForSelector('#notice:not([hidden])')
+    assert.doesNotMatch(await o.page.content(), /api\.example\.com|todo\.md/)
+    await o.page.click('#tab-report')
+    await o.page.click('#tab-timeline')
+    assert.match(await o.page.innerText('h1'), FIRST)
+    await o.close()
+  })
+
+  test('reading for both tabs at once leaves both working', async () => {
+    const o = await open(browser, sample, {}, undefined, past)
+    // The first answer waits until the second one is there.
+    await o.page.evaluate(() => {
+      const real = window.fetch
+      let letGo = () => {}
+      const held = new Promise<void>((r) => (letGo = r))
+      window.fetch = async (...a) => {
+        const answer = await real(...a)
+        if (String(a[0]).includes('/api/used')) await held
+        if (String(a[0]).includes('/api/timeline')) setTimeout(letGo, 100)
+        return answer
+      }
+    })
+    await o.page.click('#tab-used')
+    await o.page.click('#read-used')
+    await read(o.page)
+    await o.page.click('#tab-used')
+    await o.page.waitForSelector('#stop-used')
+    assert.equal(await o.page.isEnabled('#rescan'), true)
+    await o.page.click('#tab-timeline')
+    assert.equal(await o.page.locator('#stop-timeline').count(), 1)
     assert.deepEqual(o.trouble, [])
     await o.close()
   })

@@ -61,13 +61,13 @@ Open the **Timeline** tab and press **Show past sessions**. It works for Claude 
 
 | It stands out when the agent | What to know |
 |---|---|
-| Opened a secret file, also with a simple command such as `cat .env` | Red if it went online afterwards. That doesn't prove anything was sent. |
+| Opened a secret file, also with a simple command such as `cat .env` | Red if it went online afterwards. TraceGuard can't see what was sent. |
 | Changed a file outside the project | Only edits made with its own tools. A command can change files without naming them. |
 | Was refused something | By you, or by your settings. |
 
 Everything else is below, by kind. "Nothing stands out" doesn't mean nothing happened: some commands aren't named in the session, and the page says so when it knows.
 
-**This tab shows commands and file names.** Anything that looks like a secret is hidden, but a password in plain words can't be recognised. Look before you share a screenshot. [What it reads](privacy.md#past-sessions-only-if-you-ask)
+**This tab shows short commands and file names.** Anything that looks like a secret is hidden, but a password in plain words can't be recognised. Look before you share a screenshot. [What it reads](privacy.md#past-sessions-only-if-you-ask)
 
 ## Use the JSON
 

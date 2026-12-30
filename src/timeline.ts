@@ -1,35 +1,33 @@
 // What an agent did in each past session, in order. Unlike the Used tab, this shows commands and file names,
-// so everything goes through the same hiding as settings first.
-import { knownIn, splitCommand } from './commands.ts'
-import { isInside, normal, show, type ScanContext } from './context.ts'
+// so src/shown.ts decides what may be seen of each one.
+import type { ScanContext } from './context.ts'
 import type { Session, Step, Timeline } from './model.ts'
 import type { AgentScan } from './adapters/types.ts'
 import { secretPlaces } from './adapters/secrets.ts'
-import { isSecretFile } from './reader.ts'
-import { HIDDEN, own, safeText } from './safe.ts'
 import { MOST_TIME, type Use } from './sessions.ts'
+import { shownStep } from './shown.ts'
 import { DAYS } from './used.ts'
 
 /** The newest ones. More would only make the page slow. */
 const MOST_SESSIONS = 20
-/** In each session. The counts go on after this. */
-const MOST_STEPS = 500
-/** In all sessions together. */
-const MOST_KEPT = 50_000
-/** Longer commands are not worth reading, and checking them for secrets takes too long. */
-const LONGEST_COMMAND = 2000
+/** In each session and group. The counts go on after this. */
+const MOST_STEPS = { plain: 500, outside: 150, secret: 150, online: 150, refused: 150 }
+/** In all sessions together. After this, the oldest ones lose their steps. */
+const MOST_KEPT = 30_000
 
-const SENDS = /^(curl|wget|http|https|xh|nc|ncat|netcat|scp|sftp|ftp|ssh|rsync|invoke-webrequest|invoke-restmethod|iwr|irm)(\.exe)?$/i
-/** A command that opens a file which usually holds secrets. Only naming one, such as in a search, isn't enough. Examples hold none. */
-const READS_SECRET = /(?:^|[\s;|&(])(?:cat|bat|less|more|head|tail|type|gc|get-content|source|\.|cp|copy|copy-item|scp|base64|xxd|strings|openssl)\s(?:[^;|&\n]{0,300}[\s"'=/\\])?(?:\.env(\.(?!example\b|sample\b|template\b|dist\b)[\w.-]+)?(?![\w.-])|\.aws[/\\]credentials\b|id_(rsa|ed25519|ecdsa|dsa)\b(?!\.pub)|[\w./\\~-]{1,200}\.(pem|pfx|p12|ppk)\b)/i
+type Group = keyof typeof MOST_STEPS
+interface Open extends Session { groups: Record<Group, (Step & { order: number })[]> }
+
+const groupOf = (x: Step): Group => (x.outcome === 'refused' ? 'refused' : x.secret ? 'secret' : x.sends || x.kind === 'online' ? 'online' : x.outside ? 'outside' : 'plain')
 
 /** Reads past sessions. Call it only when someone asks. */
 export function timelineOf(ctx: ScanContext, scans: AgentScan[], now = new Date(), mostTime = MOST_TIME): Timeline {
   const start = performance.now()
   const since = new Date(now.getTime() - DAYS * 24 * 60 * 60 * 1000)
   const places = secretPlaces(ctx)
-  const all = new Map<string, Session & { special: Step[] }>()
+  const all = new Map<string, Open>()
   let kept = 0
+  let order = 0
   let blind = false
 
   for (const scan of scans) {
@@ -39,45 +37,44 @@ export function timelineOf(ctx: ScanContext, scans: AgentScan[], now = new Date(
       const key = `${agent} ${id}`
       const time = at.toISOString()
       let s = all.get(key)
-      if (!s) all.set(key, (s = { agent, start: time, end: time, counts: { read: 0, write: 0, command: 0, online: 0, mcp: 0 }, steps: [], special: [], left: 0, gaps: false }))
+      if (!s) all.set(key, (s = { agent, start: time, end: time, counts: { read: 0, write: 0, command: 0, online: 0, mcp: 0 }, refused: 0, steps: [], left: 0, gaps: false, groups: { plain: [], outside: [], secret: [], online: [], refused: [] } }))
       if (time < s.start) s.start = time
       if (time > s.end) s.end = time
-      if (use.kind === 'command' && use.text === null) return void (s.gaps = true)
-      const step = { at: time, outcome, ...describe(ctx, use) }
-      if (outcome !== 'refused') s.counts[step.kind]++
-      const stands = outcome === 'refused' || step.secret || step.outside || step.sends || step.kind === 'online'
-      const list = stands ? s.special : s.steps
-      if (list.length >= MOST_STEPS || kept >= MOST_KEPT) return void s.left++
-      list.push(step)
-      kept++
+      if (use.kind === 'command' && use.text === null) {
+        if (outcome !== 'refused') return void (s.gaps = true)
+        // It is given once for each shell.
+        if (use.tool === 'PowerShell') return
+      }
+      const step = { at: time, outcome, ...shownStep(ctx, places, use), order: order++ }
+      if (outcome === 'refused') s.refused++
+      else s.counts[step.kind]++
+      const group = groupOf(step)
+      if (s.groups[group].length >= MOST_STEPS[group]) return void s.left++
+      s.groups[group].push(step)
+      if (++kept > MOST_KEPT) forgetOldest()
     }
     // The agents share one time limit.
     const left = Math.max(0, mostTime - (performance.now() - start))
     const read = scan.usage.read(ctx, since, now, (use, at, sure, id) => add(use, at, sure ? 'done' : 'unclear', id), left, (use, at, id) => add(use, at, 'refused', id))
     blind ||= read.blind
   }
-  const newest = [...all.values()].sort((a, b) => (a.end < b.end ? 1 : -1))
-  const sessions = newest.slice(0, MOST_SESSIONS).map(({ special, steps, ...s }): Session => ({ ...s, steps: [...special, ...steps].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) }))
+  const newest = byEnd()
+  const sessions = newest.slice(0, MOST_SESSIONS).map(({ groups, ...s }): Session => ({
+    ...s, steps: Object.values(groups).flat().sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.order - b.order)).map(({ order: _, ...step }) => step),
+  }))
   return { days: DAYS, sessions, older: newest.length - sessions.length, blind }
 
-  function describe(ctx: ScanContext, use: Use): Omit<Step, 'at' | 'outcome'> {
-    if (use.kind === 'search') return { kind: 'online', what: own('Web search') }
-    if (use.kind === 'site') return { kind: 'online', what: safeText(use.domain) }
-    if (use.kind === 'mcp') return { kind: 'mcp', what: safeText(use.name.replace(/^mcp__/, '').replace(/__/, ': ').replace(/: $/, '')) }
-    if (use.kind === 'command') {
-      const text = use.text!
-      const without = (why: string) => own(`(${[knownIn(text).join(', '), why].filter(Boolean).join(': ')})`)
-      if (text.length > LONGEST_COMMAND) return { kind: 'command', what: without('long command, not shown') }
-      const what = safeText(text.replace(/\s+/g, ' ').trim())
-      return {
-        kind: 'command', what: what === HIDDEN ? without('hidden, it may hold a secret') : what,
-        ...(READS_SECRET.test(text) ? { secret: true as const } : {}),
-        ...((splitCommand(text, use.tool)?.map((p) => p.text) ?? [text]).some((p) => SENDS.test(p.split(/\s/, 1)[0]!.replace(/^.*[\\/]/, ''))) ? { sends: true as const } : {}),
-      }
+  function byEnd(): Open[] {
+    return [...all.values()].sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0))
+  }
+  /** Sessions come in any order, so the newest are only known by looking. */
+  function forgetOldest(): void {
+    for (const s of byEnd().reverse()) {
+      if (kept <= MOST_KEPT / 2) return
+      const n = Object.values(s.groups).reduce((sum, g) => sum + g.length, 0)
+      s.left += n
+      kept -= n
+      s.groups = { plain: [], outside: [], secret: [], online: [], refused: [] }
     }
-    const outside = !isInside(ctx, use.path, ctx.project)
-    // A search looks at names, or at many files. It isn't the same as opening one.
-    const secret = use.kind === 'read' && !use.search && (isSecretFile(use.path) || places.some((p) => p.files.some((f) => normal(ctx, f) === normal(ctx, use.path))))
-    return { kind: use.kind, what: normal(ctx, use.path) === normal(ctx, ctx.project) ? own('The project folder') : show(ctx, use.path), ...(outside ? { outside: true as const } : {}), ...(secret ? { secret: true as const } : {}) }
   }
 }

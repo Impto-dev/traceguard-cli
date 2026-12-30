@@ -24,6 +24,8 @@ const PROJECT = 'traceguard-project'
 let visit = 0
 /** Goes up each time reading sessions starts or stops, for the same reason. */
 let reads = 0
+/** The same for the timeline, which has its own switch. */
+let timelineReads = 0
 
 let report: Report | null = null
 /** What past sessions used. Kept apart from the report, so saving a report never includes it. */
@@ -34,6 +36,7 @@ let session = 0
 /** Everything from past sessions goes, whatever happens next. */
 function forgetSessions() {
   reads++
+  timelineReads++
   used = null
   timeline = null
   session = 0
@@ -56,6 +59,11 @@ function notice(text: string | null) {
 }
 function stop(text = WORDS.stopped) {
   stopped = true
+  // It says it has stopped, so nothing from a session may stay behind.
+  if (used || timeline) {
+    forgetSessions()
+    draw()
+  }
   notice(text)
   for (const id of ['rescan', 'back', 'quit']) (get(id) as HTMLButtonElement).disabled = true
 }
@@ -253,9 +261,9 @@ function stopUsed() {
 
 /** Reads the steps of past sessions, after someone pressed the button. */
 async function readTimeline() {
-  const mine = ++visit
-  const run = ++reads
-  const late = () => stopped || mine !== visit || run !== reads
+  const run = ++timelineReads
+  // Changing the project forgets sessions, which counts as stopping. A scan of the same one doesn't matter here.
+  const late = () => stopped || run !== timelineReads
   const button = document.getElementById('read-timeline') as HTMLButtonElement | null
   if (button) button.disabled = true
   say('Reading past sessions.')
@@ -275,11 +283,11 @@ async function readTimeline() {
   } catch {
     stop()
   } finally {
-    if (run === reads && button) button.disabled = stopped
+    if (run === timelineReads && button) button.disabled = stopped
   }
 }
 function stopTimeline() {
-  reads++
+  timelineReads++
   timeline = null
   draw()
   focusTop()
