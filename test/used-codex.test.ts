@@ -292,7 +292,9 @@ test('hostile Codex sessions end quickly', () => {
   assert.ok(performance.now() - start < 3000)
   // One huge command, and many rules to compare it with.
   const rules = codex(CONFIG, Array.from({ length: 480 }, (_, i) => `prefix_rule(pattern=["git", "push${i}"], decision="allow")\n`).join(''))
-  after([bash('a^'.repeat(25_000_000))], {}, rules)
+  // Codex saves the line twice, so one copy goes, or the file's own limit would catch it first.
+  after([bash('a^'.repeat(25_000_000), { parsed_cmd: [] })], {}, rules)
+  assert.deepEqual([usedOf(rules).unknown, usedOf(rules).commands], [0, 1])
   const from = performance.now()
   assert.equal(answer(rules, 'command:run:git push7 *'), 'unknown')
   assert.ok(performance.now() - from < 3000, `${performance.now() - from}`)
