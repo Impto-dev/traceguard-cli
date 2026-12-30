@@ -18,7 +18,7 @@ It uses only which tools ran, on what, when, and whether they were allowed and w
 
 The report shows counts, dates and the names of well-known programs such as `git`, from a list built into TraceGuard. It never shows any other word from a command, or a path or address from a session. Nothing is saved or sent.
 
-The **Timeline** tab reads the same sessions, but only after you press its own button. It does show file names, site names and the main parts of commands, on that page only. Of a command it shows well-known programs, and simple words and file names for programs such as `git` and `ls`. Everything else becomes "…", such as text in quotes, values and the rest of an address after the site. A file name or a simple word can still be private. Your messages, the replies, results and web searches are never shown. Nothing is saved or sent, and a report saved from the page leaves it out.
+The **Timeline** tab reads the same sessions, but only after you press its own button. It does show file names, site names and the main parts of commands, on that page only. Of a command it shows well-known programs, the site it goes to, plain file names for programs such as `ls` and `cat`, the kind of action for programs such as `git` and `npm`, and the name of an `npm run` script. Everything else becomes "…", such as text in quotes, messages, branches, values and the rest of an address after the site. A file name can still be private. Your messages, the replies, results and web searches are never shown. Nothing is saved or sent, and a report saved from the page leaves it out.
 
 If a settings file is a link to a session file, TraceGuard doesn't open it. It can't notice a hard link, which makes one file appear in two places.
 

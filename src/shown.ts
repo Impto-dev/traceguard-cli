@@ -30,59 +30,68 @@ function plain(raw: string): Safe | null {
 }
 
 // --- What a command may show ---
-/** Programs whose arguments are file names, folders and simple words. */
-const PLAIN = new Set(`git npm pnpm yarn bun ls dir cd pwd mkdir rmdir rm mv cp cat head tail wc touch tree stat file du df chmod
-  tsc eslint prettier biome vite vitest jest webpack next turbo pytest ruff black mypy flake8 cargo rustc go gofmt dotnet gradle mvn make cmake
-  get-childitem get-content get-item set-location get-location test-path new-item remove-item copy-item move-item rename-item resolve-path`.split(/\s+/))
-/** These run a file. What comes after it is for that file, and could be anything. */
-const RUNS_FILE = new Set(['node', 'python', 'python3', 'py', 'tsx', 'deno', 'npx', 'bunx', 'ruby', 'php', 'perl', 'bash', 'sh', 'pwsh', 'powershell'])
-/** With one of these words near, a value could be a password. */
-const NEAR_SECRET = /config|login|adduser|token|auth|pass|secret|credential|key|otp|sign|user|env|set$|^--?(p|b|u|m|c|e)$/i
-/** Letters that only appear in file names, folders and simple words. No "=", which gives something a value. */
-const SIMPLE = /^[\w@.,/\\:~*+-]{1,120}$/
-
-/** The words of one part, with null for a word in quotes or one that isn't written out. */
-function wordsOf(part: string): (string | null)[] {
-  const words = part.replace(/\d?&?>{1,2}&?\s*("[^"]*"|'[^']*'|[^\s"'<]+)/g, ' ').match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []
-  return words.map((w) => (/["'`$%^]/.test(w) ? null : w))
+/** Programs whose own words are safe to show, and only those. A branch, a message or a package never is. */
+const SUBCOMMANDS: Record<string, Set<string>> = {
+  git: new Set('add am apply bisect blame branch checkout cherry-pick clean clone commit diff fetch grep init log ls-files merge mv pull push rebase reflog remote reset restore revert rev-parse rm show stash status switch tag worktree'.split(' ')),
+  cargo: new Set('add bench build check clean clippy doc fmt install publish run test update'.split(' ')),
+  go: new Set('build clean doc fmt get install mod run test vet'.split(' ')),
+  dotnet: new Set('add build clean format new pack publish restore run test'.split(' ')),
+  pip: new Set('download freeze install list show uninstall'.split(' ')),
+  docker: new Set('build compose images logs ps pull push rm rmi run start stop'.split(' ')),
+  gh: new Set('api browse gist issue pr release repo run search workflow'.split(' ')),
 }
-const nameOf = (word: string | null | undefined) => (word ?? '').replace(/^.*[\\/](?=.)/, '').replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase()
+const NPM = new Set('audit build ci dedupe exec init install i link list ls outdated pack prune publish rebuild remove run run-script start stop test t uninstall update version view why add dev lint'.split(' '))
+for (const name of ['npm', 'pnpm', 'yarn', 'bun']) SUBCOMMANDS[name] = NPM
+SUBCOMMANDS.pip3 = SUBCOMMANDS.pip!
+/** Programs that only take files and folders. */
+const FILES = new Set(`ls dir cd pwd mkdir rmdir rm mv cp cat head tail wc touch tree stat du
+  get-childitem get-content get-item set-location get-location test-path new-item remove-item copy-item move-item resolve-path`.split(/\s+/))
+/** These run a file. What comes after it is for that file, and could be anything. */
+const RUNS_FILE = new Set(['node', 'python', 'python3', 'py', 'tsx', 'deno', 'ruby', 'php', 'perl', 'bash', 'sh', 'pwsh', 'powershell'])
+/** The name of a file or folder, with no letters that mean something to a shell, and no site or account in front. */
+const isFileName = (w: string) => /^[\w.,/\\~+*-]{1,120}$|^[a-z]:[\w.,/\\~+*-]{0,120}$/i.test(w) && clean(w)
+const nameOf = (word: string | undefined) => (word ?? '').replace(/^.*[\\/](?=.)/, '').replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase()
 
-/** The program, what it is given, and nothing that was set before it. */
-function take(part: string): { program: string; given: (string | null)[] } {
-  const words = wordsOf(part)
-  // KEY=value before a program, also with its value in quotes.
+/** The program and what it is given. Leaves out where output goes, and values that were set before the program. */
+function take(part: string): { program: string; given: string[] } {
+  const words = part.replace(/\d?&?>{1,2}&?\s*("[^"]*"|'[^']*'|[^\s"'<]+)/g, ' ').match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []
   let at = 0
-  while (at < words.length && (words[at] === null || /^[A-Za-z_]\w*=/.test(words[at]!) || words[at] === 'sudo')) at++
-  return { program: nameOf(words[at]), given: words.slice(at + 1) }
+  while (at < words.length && (/^[A-Za-z_]\w*=/.test(words[at]!) || words[at] === 'sudo')) at++
+  return { program: nameOf(words[at]), given: words.slice(at + 1).map((w) => w.replace(/["']/g, '')) }
 }
 
 function shownPart(part: string): string {
   const { program, given } = take(part)
-  const [known] = knownIn(program)
+  const known = knownIn(program)[0] as string | undefined
+  const rest = (n: number) => (given.length > n ? ` ${MORE}` : '')
   if (SENDS.has(program)) {
     const sites = targets(program, given).map((t) => t.site).filter((s): s is Safe => s !== null)
-    return [known ?? program, ...new Set(sites), MORE].slice(0, 4).join(' ')
+    return [known ?? program, ...[...new Set(sites)].slice(0, 2), MORE].join(' ')
   }
-  if (!known && !PLAIN.has(program) && !RUNS_FILE.has(program)) return MORE
-  const name = known ?? program
-  if (!given.length) return name
-  const fits = (w: string | null) => w !== null && SIMPLE.test(w) && !w.includes('://') && !/^[\w.-]+@|:[^\\/]*@/.test(w) && clean(w)
-  if (RUNS_FILE.has(program)) return [name, fits(given[0]!) && !given[0]!.startsWith('-') ? given[0] : MORE, ...(given.length > 1 ? [MORE] : [])].join(' ').replace(/… …$/, MORE)
-  if (!PLAIN.has(program) || given.some((w, i) => w !== null && NEAR_SECRET.test(w) && !/[./\\]/.test(w) && !(/^-m$/.test(w) && given[i + 1] === null) && !/^-[a-z]$/i.test(w))) return `${name} ${MORE}`
-  const out: string[] = []
-  for (const [i, w] of given.slice(0, MOST_WORDS).entries()) {
-    // What follows a short option can be its value, and only a file or folder is clear enough to show.
-    const value = i > 0 && /^-[a-z]$/i.test(given[i - 1] ?? '') && !/^-/.test(w ?? '-') && !/[./\\]/.test(w ?? '')
-    const word = fits(w) && !value ? w! : MORE
-    if (word !== MORE || out.at(-1) !== MORE) out.push(word)
+  // A quote can hold a sentence, and anything could be escaped in it.
+  const simple = !/["'`$%^]/.test(part)
+  if (Object.hasOwn(SUBCOMMANDS, program)) {
+    const [first, second] = given
+    if (!first || !SUBCOMMANDS[program]!.has(first)) return `${program}${rest(0)}`
+    // The name of a script in package.json.
+    if (/^run(-script)?$/.test(first) && SUBCOMMANDS[program] === NPM && simple && second && /^[a-z][\w:-]{0,40}$/i.test(second) && clean(second)) return `${program} ${first} ${second}${rest(2)}`
+    return `${program} ${first}${rest(1)}`
   }
-  if (given.length > MOST_WORDS && out.at(-1) !== MORE) out.push(MORE)
-  return [name, ...out].join(' ')
+  if (RUNS_FILE.has(program)) return simple && given[0] && /\.\w{1,4}$/.test(given[0]) && isFileName(given[0]) && !given[0].startsWith('-') ? `${program} ${given[0]}${rest(1)}` : `${program}${rest(0)}`
+  if (!FILES.has(program)) return known ? `${known}${rest(0)}` : MORE
+  const out: string[] = [known ?? program]
+  for (const [i, w] of (simple ? given : []).slice(0, MOST_WORDS).entries()) {
+    // A long option can have any value after it. So can a short one, unless a file name follows.
+    if (w.startsWith('--') || !isFileName(w) || (i > 0 && /^-[a-z]$/i.test(given[i - 1]!) && !/[./\\]/.test(w))) return [...out, MORE].join(' ')
+    out.push(w)
+  }
+  if (out.length - 1 < given.length) out.push(MORE)
+  return out.join(' ')
 }
 
 function shownCommand(text: string, shell: Shell): Safe {
-  const parts = splitCommand(text, shell)
+  // A word can go on after a line break, and then its two halves would each look harmless.
+  const parts = /[\\`^]\r?\n/.test(text) ? null : splitCommand(text, shell)
   if (!parts?.length) {
     const names = knownIn(text).join(', ')
     return own(names ? `(${names}, and more that is not shown)` : '(command not shown)')
@@ -94,8 +103,8 @@ function shownCommand(text: string, shell: Shell): Safe {
     if (out.length > MOST_PARTS) break
   }
   const line = [...out.slice(0, MOST_PARTS), ...(out.length > MOST_PARTS && out[MOST_PARTS - 1] !== MORE ? [MORE] : [])].join('; ')
-  // The parts are harmless on their own. This is for what they could spell together.
-  return line === MORE || !clean(line) ? own('(command not shown)') : own(Buffer.from(line).toString())
+  // Each word is harmless on its own. This is for what they could spell together.
+  return line === MORE || !clean(line) || TOKEN_INSIDE.test(line.replace(/[ ;…]/g, '')) ? own('(command not shown)') : own(Buffer.from(line).toString())
 }
 
 // --- What a command does, as far as its words show ---
@@ -105,57 +114,59 @@ const COPIES = new Set(['cp', 'copy', 'copy-item', 'scp', 'mv', 'rsync'])
 const SENDS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'invoke-webrequest', 'invoke-restmethod', 'iwr', 'irm', 'nc', 'ncat', 'netcat', 'scp', 'sftp', 'ftp', 'ssh', 'rsync'])
 const HERE = /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[?::1?\]?|host\.docker\.internal)$/i
 const EXAMPLE = /\.(example|sample|template|dist|pub)$/i
-/** Options that take no value, so what follows one can be an address. */
-const ALONE = /^(-[sSfLkIvgiOJ#]+|--(silent|show-error|fail|location|insecure|head|verbose|include|compressed|remote-name|quiet|no-verbose))$/
+/** Options of each sending program that take no value, so what follows one can be where it goes. */
+const ALONE: Record<string, RegExp> = {
+  curl: /^(-[sSfLkIvgiOJN#4-6]+|--(silent|show-error|fail|fail-with-body|location|insecure|head|verbose|include|compressed|remote-name|no-buffer|url))$/,
+  wget: /^(-(q|v|c|r|N|nv|nc|np|S|4|6)|--(quiet|verbose|no-verbose|continue|recursive|spider|no-check-certificate))$/,
+}
+/** Options whose value can be an address that is not where it goes. */
+const OTHER_ADDRESS = /^(-[xeoOHAdFTubcKU]|--(proxy|preproxy|referer|referrer|output|output-document|header|user-agent|data[\w-]*|form|cookie[\w-]*|config|cacert|cert|key|user|post-data|body-data)|-(proxy|headers|body|outfile|referer))$/
+const SSH_VALUE = /^-[bcDEeFIiJLlmOopQRSWw]$/
 
 export const isSecret = (file: string) => isSecretFile(file) && !EXAMPLE.test(file)
 
 /** Where a sending program goes. The site is null when it can't be shown. */
-function targets(program: string, given: (string | null)[]): { site: Safe | null; here: boolean }[] {
-  const bare = given.map((g) => g)
+function targets(program: string, given: string[]): { site: Safe | null; here: boolean }[] {
   const site = (host: string) => ({ site: /^[\w.-]{1,253}$/.test(host) ? plain(host) : null, here: HERE.test(host) })
   if (/^(ssh|sftp|ftp|nc|ncat|netcat)$/.test(program)) {
-    const first = bare.find((g, i) => g === null || (!g.startsWith('-') && !/^-[a-z]$/i.test(bare[i - 1] ?? '')))
-    return first === undefined ? [] : [site((first ?? '').replace(/^.*@/, '').replace(/:.*$/, ''))]
+    const first = given.find((g, i) => !g.startsWith('-') && !SSH_VALUE.test(given[i - 1] ?? ''))
+    return first === undefined ? [] : [site(first.replace(/^.*@/, '').replace(/:.*$/, ''))]
   }
-  if (/^(scp|rsync)$/.test(program)) return bare.flatMap((g) => /^(?:[^@/\\\s]*@)?([^:/\\\s]{2,}):/.exec(g ?? '')?.[1] ?? []).map(site)
+  if (/^(scp|rsync)$/.test(program)) return given.flatMap((g) => /^(?:[^@/\\\s]*@)?([^:/\\\s]{2,}):/.exec(g)?.[1] ?? []).map(site)
   const out: ReturnType<typeof site>[] = []
-  for (const [i, g] of bare.entries()) {
-    if (g === null) continue
-    const address = /^(?:--url=)?([a-z][a-z0-9+.-]*:\/\/\S+)$/i.exec(g)?.[1]
-    const before = bare[i - 1]
-    const host = /^((?:[\w-]+\.)+[a-z]{2,}|localhost|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#].*)?$/i.exec(g)?.[1]
-    // An address given to an option such as --proxy, or a file such as -o x.json, isn't where it goes.
-    const free = i === 0 || before === null || !before!.startsWith('-') || ALONE.test(before!) || before === '--url'
-    if (address && free) try {
-      out.push(site(new URL(address).hostname))
-    } catch {
-      out.push({ site: null, here: false })
+  for (const [i, g] of given.entries()) {
+    const before = given[i - 1] ?? ''
+    const address = /^(?:--url=)?(?:https?|ftps?|sftp|wss?):\/\/(?:[^@/?#\s]*@)?(\[[\d:a-f]+\]|[^:/?#\s]+)/i.exec(g)?.[1]
+    if (address) {
+      // -O means something else in curl, where it takes no value.
+      if (!OTHER_ADDRESS.test(before) || ALONE[program]?.test(before)) out.push(site(address))
+      continue
     }
-    else if (host && free) out.push(site(host))
+    const host = /^((?:[\w-]+\.)+[a-z]{2,}|localhost|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#].*)?$/i.exec(g)?.[1]
+    if (host && (!before.startsWith('-') || ALONE[program]?.test(before))) out.push(site(host))
   }
   return out
 }
 
-/** What a command opens and sends. `doubt` means its answer doesn't prove that both of them ran and worked. */
+/** What a command opens and sends. `doubt` means its answer doesn't prove that each part ran and worked. */
 function doing(text: string, shell: Shell): { opened: boolean; sent: boolean; both: boolean; doubt: boolean } {
   const split = splitCommand(text, shell)
   // Too complicated to split, so this only has a rough look at the start.
-  const parts = split ?? text.slice(0, 4000).split(/&&|\|\||[;|&\n(){}]/).map((t) => ({ text: t, sure: false }))
-  let [opened, sent, both, doubt] = [false, false, false, !split || text.includes('||')]
+  const parts = split?.map((p) => p.text) ?? text.slice(0, 4000).split(/&&|\|\||[;|&\n(){}]/)
+  // Only a line joined by nothing but && fails when any part of it does.
+  const joins = text.replace(/"[^"]*"|'[^']*'/g, '').replace(/\d?>&\d?|&>/g, '').replace(/&&/g, '')
+  let [opened, sent, both] = [false, false, false]
   for (const part of parts) {
-    // Quotes only matter for what is shown.
-    const { program, given } = take(split ? part.text.replace(/(["'])([^"'$`]*)\1/g, (all, _, inside: string) => (/\s/.test(inside) ? all : inside)) : part.text.replace(/["'`]/g, ''))
-    const names = given.filter((g): g is string => g !== null && !g.startsWith('-'))
+    const { program, given } = take(part)
+    const names = given.filter((g) => !g.startsWith('-'))
     const opens = (OPENS.has(program) ? names : COPIES.has(program) ? names.slice(0, -1) : []).some(isSecret)
     const sends = SENDS.has(program) && targets(program, given).some((t) => !t.here)
-    if ((opens || sends) && !part.sure) doubt = true
     opened ||= opens
     sent ||= sends
     // Only what comes after opening it can carry it.
     both ||= sends && opened
   }
-  return { opened, sent, both, doubt: doubt && (opened || sent) }
+  return { opened, sent, both, doubt: (opened || sent) && (!split || (parts.length > 1 && (shell === 'PowerShell' || /[;|&\n]/.test(joins.trim())))) }
 }
 
 export function shownStep(ctx: ScanContext, places: SecretPlace[], use: Use): Omit<Step, 'at' | 'outcome'> {

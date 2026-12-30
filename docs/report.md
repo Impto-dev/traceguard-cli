@@ -67,7 +67,7 @@ Open the **Timeline** tab and press **Show past sessions**. It works for Claude 
 
 Everything else is below, by kind. "Nothing stands out" doesn't mean nothing happened: some commands aren't named in the session, and the page says so when it knows.
 
-**This tab shows file names and the main parts of commands**, such as `git commit -m …`. The rest is left out, because it could hold a secret. A file name can still be private, so look before you share a screenshot. [What it reads](privacy.md#past-sessions-only-if-you-ask)
+**This tab shows file names and the main parts of commands**, such as `git commit …`. The rest is left out, because it could hold a secret. A file name can still be private, so look before you share a screenshot. [What it reads](privacy.md#past-sessions-only-if-you-ask)
 
 ## Use the JSON
 
