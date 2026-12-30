@@ -21,8 +21,24 @@ const NO_ACCESS = new Set([
 /** Calls that Codex doesn't make an item for, and that need none of the access in the report. */
 const NO_ITEM = /^(wait|update_plan|tool_search|(create|get|update)_goal|request_user_input(_async)?|send_message_to_user(_async)?)$/
 
-/** A script that can run the same line more than once. */
-const MANY_TIMES = /\b(for|while)\b[^\n]{0,20}\(|\bdo\s*\{|=>|\bfunction\b|Array\.from/
+/** Calls that start a command. */
+const RUNS = /^(exec_command|shell|shell_command|local_shell|write_stdin)$/
+
+/**
+ * How many commands a script starts. Null unless it is so plain that this is certain. Codex often keeps code for later
+ * and runs it with eval, or puts calls in a loop, and then the script doesn't say.
+ */
+function commandsIn(script: string): number | null {
+  const count = (what: RegExp) => script.match(what)?.length ?? 0
+  if (/\b(for|while|do|function|eval|load|Function|import|globalThis|ALL_TOOLS)\b|=>|\.\s*(map|from|call|apply|bind)\b/.test(script)) return null
+  // Every tool has to be called by its name, on the spot.
+  if (count(/\btools\b/g) !== count(/\btools\.\w+\(/g)) return null
+  const commands = count(/\btools\.exec_command\(/g)
+  const typed = count(/\btools\.write_stdin\(/g)
+  // Text typed into a running program can be a command too. Without text it only looks at what was printed.
+  if (count(/exec_command/g) !== commands || count(/write_stdin/g) !== typed || typed !== count(/\bchars["']?\s*:\s*(""|'')\s*[,}]/g) || typed !== count(/\bchars\b/g)) return null
+  return commands
+}
 
 type Answer = { uses: Use[]; sure: boolean } | 'refused' | 'unclear'
 
@@ -98,7 +114,7 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     const asked = new Map<string, number>()
     const ran = new Map<string, number>()
     const items = new Set<string>()
-    const direct = new Map<string, Date>()
+    const direct = new Map<string, { at: Date; runs: boolean }>()
     let turnNow = ''
     /** Calls without an answer yet, and scripts that still run. The value says if they matter. */
     const open = new Map<string, { script: boolean; cell: string | null; counts: boolean }>()
@@ -155,7 +171,8 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
         const item = isObject(body.item) ? body.item : null
         const id = text(item?.id)
         if (id) items.add(id), hold(id)
-        if (item?.type === 'CommandExecution') ran.set(turn ?? '', (ran.get(turn ?? '') ?? 0) + 1)
+        // One with the id of a direct call says nothing about the scripts.
+        if (item?.type === 'CommandExecution' && !(id && direct.has(id))) ran.set(turn ?? '', (ran.get(turn ?? '') ?? 0) + 1)
         if (counts) note(body.item, at, thread)
       }
       if (counts && !sessions.has(session)) sessions.add(session), hold(session)
@@ -167,7 +184,12 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     for (const counts of running.values()) if (counts) strange()
     if (turns.size) strange()
     for (const [turn, n] of asked) if ((ran.get(turn) ?? 0) < n) lost ??= now
-    for (const [id, at] of direct) if (!items.has(id)) lost ??= at
+    for (const [id, { at, runs }] of direct) {
+      if (items.has(id)) continue
+      if (runs) lost ??= at
+      // It could have been anything.
+      else strange()
+    }
     if (lost) {
       count.unknown++
       for (const use of ANY_COMMAND) onUse(use, lost, false)
@@ -178,13 +200,11 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
       const name = text(part.name) ?? ''
       const space = text(part.namespace) ?? ''
       if (name === 'exec') {
-        const script = text(part.input) ?? ''
-        const n = script.split('exec_command').length - 1
-        if (n) asked.set(turnNow, (asked.get(turnNow) ?? 0) + n), hold(turnNow)
-        // In a loop or a function nobody can say how many. Text typed into a running program can be a command too.
-        if ((n && MANY_TIMES.test(script)) || (script.includes('write_stdin') && !/chars["']?\s*:\s*(""|''|``)/.test(script))) lost ??= at
+        const n = commandsIn(text(part.input) ?? '')
+        if (n === null) lost ??= at
+        else if (n) asked.set(turnNow, (asked.get(turnNow) ?? 0) + n), hold(turnNow)
       } else if (name === 'write_stdin') lost ??= at
-      else if (!NO_ITEM.test(name) && space !== 'collaboration') direct.set(id, at), hold(id)
+      else if (!NO_ITEM.test(name) && space !== 'collaboration') direct.set(id, { at, runs: RUNS.test(name) }), hold(id)
     }
 
     function follow(part: Json, counts: boolean, at: Date): void {
@@ -268,7 +288,8 @@ function answerOf(ctx: ScanContext, item: Json): Answer {
   if (type === 'FileChange') {
     if (!isObject(item.changes)) return 'unclear'
     const changes = Object.entries(item.changes)
-    if (changes.length > MOST_FILES) return 'unclear'
+    // Without any path, nobody can say which file was touched before it stopped.
+    if (changes.length === 0 || changes.length > MOST_FILES) return 'unclear'
     const paths = changes.flatMap(([from, how]) => [from, ...(isObject(how) && how.move_path ? [how.move_path] : [])]).map((p) => pathOf(ctx, p))
     return paths.every((p) => p !== null) ? { uses: paths.map((p) => ({ kind: 'write', path: p! })), sure: worked } : 'unclear'
   }

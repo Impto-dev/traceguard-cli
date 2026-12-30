@@ -52,7 +52,7 @@ This compares what Claude Code and Codex can do without asking with what they di
 | **Used** | How many times, and when it was last used. If any command is allowed but only a few well-known programs ran, it suggests allowing just those, unless that could allow something new. |
 | **Can't tell** | A command or a skill could have done this without naming it, it ran in the background, the call failed or has no clear answer, a search could have looked there, part of a session couldn't be read or understood, or there are no sessions. |
 
-**"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, sessions that were deleted, and commands run by a skill you started yourself by typing its name. Codex sessions saved in its older format don't list every command, so they always give "Can't tell". Both agents can also change how they save sessions, and TraceGuard can't notice every change. It counts what it can't understand, tells you, and then says "Can't tell" instead of "Not seen".
+**"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, sessions that were deleted, and commands run by a skill you started yourself by typing its name. Codex often runs commands from code it wrote earlier, and then the session doesn't show them all. So its command rules often say "Can't tell", while web search and MCP servers get a clear answer. Sessions in Codex's older format always give "Can't tell". Both agents can also change how they save sessions, and TraceGuard can't notice every change. It counts what it can't understand, tells you, and then says "Can't tell" instead of "Not seen".
 
 ## Use the JSON
 

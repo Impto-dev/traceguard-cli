@@ -136,6 +136,7 @@ test('anything it does not understand in Codex is never "not seen"', () => {
     'new item': lines(p, [{ type: 'NewThing' }]),
     'new extension': lines(p, [{ type: 'Extension', kind: 'constructor' }]),
     'edit without paths': lines(p, [{ type: 'FileChange', status: 'completed' }]),
+    'edit that names no file': lines(p, [change('', { changes: {}, status: 'declined' })]),
     'edit of a strange path': lines(p, [change('zebra/relative')]),
     'broken line': `${good}{"a":\n`,
     'empty file': '',
@@ -283,6 +284,12 @@ test('hostile Codex sessions end quickly', () => {
   const slow = read((p) => lines(p, [change('', { changes: Object.fromEntries(Object.keys(many).map((k) => [join(p, k), many[k]])) })]), 1000, 50)
   assert.ok(slow.blind && slow.uses > 0 && slow.uses < 50, `${slow.uses}`)
   assert.equal(read((p) => lines(p, [change('', { changes: { ...many, ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`/b${i}`, {}])) } })])).blind, true)
+  // Letters that are slow to put in order.
+  const marks = codex(CONFIG, 'prefix_rule(pattern=["git", "push"], decision="allow", canonical_matching=True)\n')
+  after([bash(`git ${'\u0315'.repeat(80_000)}${'\u0300'.repeat(80_000)}`)], {}, marks)
+  const start = performance.now()
+  assert.equal(answer(marks, PUSH), 'unknown')
+  assert.ok(performance.now() - start < 3000)
   // A small file that unpacks to more than it is worth.
   const bomb = read((p) => packed(lines(p, [search]) + '\n'.repeat(300 * 1024 * 1024)))
   assert.ok(bomb.blind && bomb.took < 10_000, `${bomb.took}`)
@@ -295,6 +302,7 @@ test('a rule is matched the way Codex matches it', () => {
   assert.equal(at('pattern=["powershell.exe", "-Command", "git push $remote"]', 'powershell.exe -Command git push $remote', command('git push $remote', { command: ['powershell.exe', '-Command', 'git push $remote'] })), 'used')
   assert.equal(at('pattern=["Git", "Push"], canonical_matching=True', 'Git Push', bash('git push')), 'used')
   assert.equal(at('pattern=["Git", "Push"]', 'Git Push', bash('git push')), 'unknown')
+  assert.equal(at('pattern=["straße", "status"], canonical_matching=True', 'straße status', bash('STRASSE status')), 'unknown')
   assert.equal(at('pattern=["git", "commit", "-m", "two words"]', 'git commit -m two words', bash('git commit -m "two words"')), 'used')
   assert.equal(at('pattern=["git", ["push", "pull"]]', 'git (push|pull)', bash('git pull')), 'used')
 })
@@ -312,8 +320,16 @@ test('a command that still runs, or left no record, is never "not seen"', () => 
     assert.equal(answer(m, NOTES), 'not-seen')
     return answer(m, PUSH)
   }
-  for (const inside of [direct('exec_command'), direct('shell'), direct('zebra'), script('await tools.exec_command({})'), script('await tools.exec_command({}); await tools.exec_command({})') + item('i1'), script('for (const c of all) await tools.exec_command({ c })') + item('i1'), script('const run = (c) => tools.exec_command({ c }); await run(1)') + item('i1'), script('await tools.write_stdin({ chars: "git push" })'), direct('write_stdin')]) assert.equal(push(turn(inside)), 'unknown', inside)
+  for (const inside of [direct('exec_command'), direct('shell'), direct('exec_command') + item('d1') + script('await tools.exec_command({})'), script('const run = tools.exec_command; run(1); run(2)') + item('i1'), script('eval(load("run"))') + item('i1'), script('const { exec_command: x } = tools; x(1)') + item('i1'), script('for\n(const c of all) await tools.exec_command({ c })') + item('i1'), script('await tools.write_stdin({ chars: "" }); await tools.write_stdin({ chars: "git push" })'), script('await tools.exec_command({})'), script('await tools.exec_command({}); await tools.exec_command({})') + item('i1'), script('for (const c of all) await tools.exec_command({ c })') + item('i1'), script('const run = (c) => tools.exec_command({ c }); await run(1)') + item('i1'), script('await tools.write_stdin({ chars: "git push" })'), direct('write_stdin')]) assert.equal(push(turn(inside)), 'unknown', inside)
   for (const inside of [direct('exec_command') + item('d1'), direct('update_plan'), direct('spawn_agent', 'd1', { namespace: 'collaboration' }), script('await tools.exec_command({})') + item('i1'), script('await tools.write_stdin({ session_id: 1, chars: "" })'), script('text(1)')]) assert.equal(push(turn(inside)), 'not-seen', inside)
+})
+
+test('a direct call without a record could have been anything', () => {
+  const m = codex()
+  const call = { type: 'function_call', name: 'mcp__notes__read', call_id: 'c1', arguments: '{}' }
+  const line = (payload: object) => `${JSON.stringify({ timestamp: daysAgo(1, NOW), type: 'response_item', payload })}\n`
+  save(m, 'a', renumber(lines(m.context.project, [search]) + line(call) + line({ type: 'function_call_output', call_id: 'c1', output: 'zebra' })))
+  assert.equal(answer(m, NOTES), 'unknown')
 })
 
 test('two sessions can use the same id for different things', () => {
@@ -350,6 +366,13 @@ test('no fix when other settings would keep it allowed', () => {
   const both = 'command:run:git (push|pull) *'
   assert.equal(fix(after([command('ls')], {}, allow('["git", ["push", "pull"]]', '["git", "push"]', '["git", "pull"]')), both), null)
   assert.ok(fix(after([command('ls')], {}, allow('["git", ["push", "pull"]]', '["git", "push"]')), both))
+  const forbidden = codex(CONFIG, 'prefix_rule(pattern=["git", ["push", "pull"]], decision="allow")\nprefix_rule(pattern=["git", "push"], decision="allow")\nprefix_rule(pattern=["git", "pull"], decision="forbidden")\n')
+  assert.equal(fix(after([command('ls')], {}, forbidden), both), null)
+  const letters = codex(CONFIG, 'prefix_rule(pattern=["straße"], decision="allow")\nprefix_rule(pattern=["STRASSE"], decision="allow", canonical_matching=True)\n')
+  assert.equal(fix(after([command('ls')], {}, letters), 'command:run:straße *'), null)
+  // A tool that isn't switched on can't be used, whatever its own setting says.
+  const off = codex(CONFIG.replace('[mcp_servers.other]\n', '[mcp_servers.other]\nenabled_tools = ["read"]\n') + '[mcp_servers.other.tools.update]\napproval_mode = "approve"\n')
+  assert.equal(scan(off.context).grants.find((g) => g.id === 'codex:mcp:use:other: update')!.decision, 'deny')
   const own = after([command('ls')], {}, codex(`${CONFIG}[mcp_servers.other.tools.add]\napproval_mode = "writes"\n`))
   assert.equal(fix(own, 'mcp:use:other'), null)
 })
@@ -375,7 +398,7 @@ test('a folder of sessions that leads elsewhere is not read', () => {
 test('a settings file cannot lead to a session under any of its names', () => {
   const m = codex()
   const real = guardedFs(m.root)
-  for (const name of ['rollout-a.jsonl', '.rollout-a.jsonl.paginated.tmp', 'rollout-a.jsonl.zst', 'rollout-a.jsonl.zst.tmp', 'plain.toml']) {
+  for (const name of ['rollout-a.jsonl', '.rollout-a.jsonl.paginated.tmp', 'rollout-a.jsonl.zst', 'rollout-a.jsonl.zst.tmp', 'plain.toml', '../../elsewhere/sessions/2030/01/02/.rollout-materialize-abcdef', '../../elsewhere/archived_sessions/a']) {
     const file = join(m.context.home, '.codex', 'sessions', '2030', name)
     m.context.reader = new Reader({ ...real, realpathSync: (p) => (p.endsWith('config.toml') ? file : real.realpathSync(p)), readFileSync: (p) => (p === file ? assert.fail('it was opened') : real.readFileSync(p)) })
     assert.match(JSON.stringify(scan(m.context, NOW).problems), /past session/, name)

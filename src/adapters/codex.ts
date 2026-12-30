@@ -5,7 +5,7 @@ import { HIDDEN, own, type Safe } from '../safe.ts'
 import type { Use } from '../sessions.ts'
 import { LAUNCHERS, pathGlob } from './claude-rules.ts'
 import { loadCodex, tomlKey, type Access, type PathEntry, type Profile } from './codex-load.ts'
-import { covers, ranUnderRule, type PrefixRule } from './codex-rules.ts'
+import { covers, isAscii, ranUnderRule, type PrefixRule } from './codex-rules.ts'
 import { readCodexSessions } from './codex-sessions.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
@@ -306,7 +306,10 @@ export const codex: Adapter = {
       servers.push({ name: s.name, grant: grantId(AGENT, 'mcp', 'use', s.name), active: v.decision !== 'deny', source: s.source, pkg: s.pkg, secrets: s.secrets })
       if (v.decision === 'deny' || files.broken) continue
       for (const t of s.offTools) add('mcp', 'use', own(`${s.name}: ${t.name}`), { decision: 'deny', sources: [t.source], confidence: 'known', reason: 'This tool is switched off.' })
-      for (const t of s.tools) add('mcp', 'use', own(`${s.name}: ${t.name}`), forMode(t.mode))
+      for (const t of s.tools) {
+        const off = s.onlyTools && !s.onlyTools.value.has(t.name) && t.name !== HIDDEN
+        add('mcp', 'use', own(`${s.name}: ${t.name}`), off ? { decision: 'deny', sources: [s.onlyTools!.source, t.mode.source], confidence: 'known', reason: 'This tool is not in the list of tools that are switched on.' } : forMode(t.mode))
+      }
     }
 
     // --- Past sessions ---
@@ -365,9 +368,11 @@ export const codex: Adapter = {
     }
     const dropRules = (rules: PrefixRule[]): Change[] => swap(rules, null)
 
-    /** Do other rules allow any of this? Each choice of words counts, because separate rules can cover them. */
-    function stillAllowed(pattern: string[][], others: PrefixRule[]): boolean {
+    /** Do other rules decide all of this already? Each choice of words counts, because separate rules can cover them. */
+    function settled(pattern: string[][], others: PrefixRule[]): boolean {
       const small = (p: string[][]) => p.map((step) => step.map((w) => w.toLowerCase()))
+      // Without knowing which letters count as the same, another rule might cover it.
+      if (others.some((r) => r.canonical && !isAscii([pattern, r.pattern ?? []].flat(2).join('')))) return true
       let choices: string[][][] = [[]]
       for (const step of small(pattern)) {
         choices = choices.flatMap((c) => step.map((w) => [...c, [w]]))
@@ -384,7 +389,7 @@ export const codex: Adapter = {
       if (g.kind === 'command' && g.target !== 'Any shell command') {
         const same = files.rules.filter((r) => r.decision === 'allow' && r.pattern && `${r.text} *` === g.target)
         // Without a sandbox, or with a wider rule, it would still run without asking.
-        if (!same.length || free || strict || box.kind !== 'box' || !mine(same.map((r) => r.source)) || stillAllowed(same[0]!.pattern!, files.rules.filter((r) => r.decision === 'allow' && !same.includes(r)))) return null
+        if (!same.length || free || strict || box.kind !== 'box' || !mine(same.map((r) => r.source)) || settled(same[0]!.pattern!, files.rules.filter((r) => !same.includes(r)))) return null
         const { decision } = escalate([])
         return fix("Take it out if you don't need it", `Codex will run this inside the sandbox${decision === 'ask' ? ', and ask if it needs more' : decision === 'deny' ? ', and refuse if it needs more' : ''}.`, dropRules(same))
       }

@@ -147,12 +147,12 @@ export function wordsOf(command: string, shell: Shell): (string | null)[] {
   return out
 }
 
-/** Codex can ignore capital letters, and two ways to write one accent. */
-const plain = (s: string) => s.normalize('NFD').toLowerCase()
+/** Codex has more ways to compare letters outside this range than are worth copying, so those are never certain. */
+export const isAscii = (s: string) => !/[^\0-\x7f]/.test(s)
 
 /** Does a list of words start with the rule's words? */
 export function startsWith(rule: PrefixRule, words: (string | null)[]): boolean {
-  const same = (a: string, b: string) => a === b || (rule.canonical && plain(a) === plain(b))
+  const same = (a: string, b: string) => a === b || (rule.canonical && a.toLowerCase() === b.toLowerCase())
   return rule.pattern !== null && rule.pattern.every((step, i) => {
     const word = words[i]
     return typeof word === 'string' && step.some((s) => same(s, word))
@@ -165,7 +165,8 @@ export function ranUnderRule(rule: PrefixRule, use: Use & { kind: 'command' }): 
   if (use.argv && startsWith(rule, use.argv)) return true
   if (use.text === null || !rule.pattern) return 'maybe'
   if (splitCommand(use.text, use.tool)?.some((p) => p.sure && startsWith(rule, wordsOf(p.text, use.tool)))) return true
-  const bare = (s: string) => plain(s).replace(/["'\\`^]/g, '').replace(/\.(exe|cmd|bat|ps1)$/, '')
+  if (rule.canonical && !isAscii([use.text, ...rule.pattern.flat()].join(''))) return 'maybe'
+  const bare = (s: string) => s.toLowerCase().replace(/["'\\`^]/g, '').replace(/\.(exe|cmd|bat|ps1)$/, '')
   const line = bare([...(use.argv ?? []), use.text].join(' '))
   const there = rule.pattern.map((step) => step.some((s) => line.includes(bare(s.replace(/^.*[\\/](?=.)/, '')))))
   // Part of it is only known when it runs.
