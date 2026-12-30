@@ -116,3 +116,9 @@ export function makeRule(steps: string[][], decision: PrefixRule['decision'], so
 /** Does this rule cover every command that the other pattern covers? */
 export const covers = (rule: PrefixRule, pattern: string[][]) =>
   rule.pattern !== null && rule.pattern.length <= pattern.length && rule.pattern.every((step, i) => pattern[i]!.every((word) => step.includes(word)))
+
+/** Does this command start with the rule's words? A quote or a variable in one of them needs more care, so that is a no. */
+export function startsWith(pattern: string[][], command: string): boolean {
+  const words = command.split(/\s+/)
+  return pattern.every((step, i) => words[i] !== undefined && !/["'\\`$]/.test(words[i]!) && step.includes(words[i]!))
+}

@@ -5,6 +5,7 @@ import type { Change, Problem, Scope, Source } from '../model.ts'
 import { parseJson, parseToml, type Parsed, type Raw } from '../parse.ts'
 import { HIDDEN, own, safeText, safeUrl, secretType, type Safe, type SecretType } from '../safe.ts'
 import { makeRule, parseRules, type PrefixRule } from './codex-rules.ts'
+import { codexHome } from './codex-sessions.ts'
 import { readCommand, variableName, type PackageUse } from './servers.ts'
 import type { ServerFact } from './types.ts'
 
@@ -113,8 +114,7 @@ export const tomlKey = (name: Safe): Safe => own(/^[\w-]+$/.test(name) || name =
 export function loadCodex(ctx: ScanContext): CodexFiles {
   const problems: Problem[] = []
   const lookedIn: Safe[] = []
-  const custom = ctx.env.CODEX_HOME
-  const home = custom ? path.resolve(ctx.project, custom) : path.join(ctx.home, '.codex')
+  const home = codexHome(ctx)
   let broken = false
   let anyFile = false
 

@@ -6,6 +6,7 @@ import { after, before, describe, test } from 'node:test'
 import type { Browser, Page } from 'playwright-core'
 import type { ScanContext } from '../src/context.ts'
 import { appMachine } from './app-samples.ts'
+import { codexLines, command, mcp, saveCodex } from './codex-sessions.ts'
 import { closeAll, faint, launch, open, openApp, sideways } from './browser.ts'
 import { leaked, leakSamples } from './leaks.ts'
 import { HOME, PROJECT, samples, type Sample } from './samples.ts'
@@ -125,17 +126,39 @@ describe('Used', { concurrency: 4 }, () => {
     await o.close()
   })
 
-  test('no sessions, and no Claude Code', async () => {
+  test('no sessions, and no agent it can read', async () => {
     const none = await open(browser, wide)
     await read(none.page)
     assert.equal(await none.page.innerText('h1'), 'No Claude Code sessions found for this project in the last 30 days.')
     assert.equal(await none.page.locator('main h2').count(), 0)
     await none.close()
-    const codex = await open(browser, samples.codexSafe)
-    await codex.page.click('#tab-used')
-    assert.match(await codex.page.innerText('main'), /only read past Claude Code sessions/)
-    assert.equal(await codex.page.locator('#read-used').count(), 0)
-    await codex.close()
+    const other = await open(browser, { files: { [`${PROJECT}/.git/HEAD`]: 'x' } })
+    await other.page.click('#tab-used')
+    assert.match(await other.page.innerText('main'), /only read past Claude Code and Codex sessions/)
+    assert.equal(await other.page.locator('#read-used').count(), 0)
+    await other.close()
+  })
+
+  test('Codex alone, and both agents one after the other', async () => {
+    const save = (c: ScanContext) => void saveCodex(c.home, 'a', codexLines(c.project, [command('git status'), mcp('zebra', 'zebra'), command('zebra')]))
+    const toml = { [`${HOME}/.codex/config.toml`]: 'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n' }
+    const alone = await open(browser, { files: { [`${PROJECT}/.git/HEAD`]: 'x', ...toml } }, {}, undefined, save)
+    await alone.page.click('#tab-used')
+    assert.equal(await alone.page.innerText('h1'), 'See what Codex really used.')
+    await read(alone.page)
+    assert.match(await alone.page.innerText('h1'), /^Codex used \d+ of the \d+ things/)
+    assert.match(await alone.page.innerText('details[open]'), /Web search[\s\S]*web_search = "disabled"/)
+    await alone.close()
+    const both = await open(browser, { files: { ...wide.files, ...toml } }, { viewport: { width: 360, height: 700 } }, undefined, (c) => (past()(c), save(c)))
+    await both.page.click('#tab-used')
+    assert.equal(await both.page.innerText('h1'), 'See what Claude Code and Codex really used.')
+    await read(both.page)
+    const titles = await both.page.locator('h1').allInnerTexts()
+    assert.deepEqual(titles.map((t) => t.split(' used ')[0]), ['Claude Code', 'Codex'])
+    assert.equal(await both.page.locator('#stop-used').count(), 1)
+    assert.doesNotMatch(await both.page.content(), /zebra/i)
+    assert.deepEqual([await sideways(both.page), await faint(both.page), both.trouble, alone.trouble], [false, [], [], []])
+    await both.close()
   })
 
   test('readable, and nothing scrolls sideways at 360px', async () => {
@@ -176,14 +199,14 @@ describe('Used', { concurrency: 4 }, () => {
     }
     await pick('recipe-box')
     await read(o.page)
-    assert.match(await o.page.innerText('.why'), /1 Claude Code session /)
+    assert.match(await o.page.locator('.why').first().innerText(), /1 Claude Code session /)
     await o.page.click('#back')
     await o.page.waitForSelector('.project')
     await pick('garden-planner')
     await o.page.click('#tab-used')
-    assert.equal(await o.page.innerText('h1'), FIRST)
+    assert.equal(await o.page.innerText('h1'), 'See what Claude Code and Codex really used.')
     await read(o.page)
-    assert.match(await o.page.innerText('h1'), /^No Claude Code sessions found/)
+    assert.match(await o.page.locator('h1').first().innerText(), /^No Claude Code sessions found/)
     assert.deepEqual(o.trouble, [])
     await o.close()
   })

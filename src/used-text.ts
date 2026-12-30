@@ -1,16 +1,17 @@
 // What past sessions used, as text.
 import type { Report, UsedRow } from './model.ts'
 import { writer, type TextOptions } from './terminal.ts'
-import { nameOf, NOT_SHOWN, onDay, place, times, usedNotes, usedPeriod, usedTitle } from './words.ts'
+import { nameOf, NOT_SHOWN, ONLY_THESE, onDay, place, times, usedNotes, usedPeriod, usedTitle } from './words.ts'
 
 export function usedText(report: Report, options: TextOptions): string {
   const { out, say, bold, red, green, dim } = writer(options)
   if (!report.used?.length) {
     say('Past sessions', 0, bold)
-    say('TraceGuard can only read past Claude Code sessions for now, and Claude Code was not found.')
+    say(`${ONLY_THESE} Neither one was found.`)
     return `${out.join('\n')}\n`
   }
-  for (const used of report.used) {
+  for (const [i, used] of report.used.entries()) {
+    if (i > 0) say()
     const agent = report.agents.find((a) => a.id === used.agent)!.name
     const nameFor = (r: UsedRow) => nameOf(report.grants.find((g) => g.id === r.grant)!)
     const list = (title: string, answer: UsedRow['answer'], line: (r: UsedRow) => string, why?: string) => {

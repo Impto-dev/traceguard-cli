@@ -37,8 +37,8 @@ Usage: traceguard-cli scan [options]
 
   --no-open         Print the report only. The default when output isn't a terminal.
   --json            Print only JSON.
-  --used            Also read past Claude Code sessions of this project, and show
-                    what was used. Doesn't open the dashboard.
+  --used            Also read past Claude Code and Codex sessions of this project,
+                    and show what was used. Doesn't open the dashboard.
   --project <path>  The folder to scan. The default is the current folder.
   --help            Show this help.
   --version         Show the version.

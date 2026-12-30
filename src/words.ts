@@ -21,6 +21,9 @@ const VERBS: Record<Grant['kind'], string> = { file: 'Read', secret: 'Read', com
 export const nameOf = (g: Grant) => LABELS[`${g.kind}:${g.action}:${g.target}`] ?? `${g.action === 'write' ? 'Edit' : VERBS[g.kind]} ${g.target}`
 
 // --- What past sessions used ---
+/** The agents whose past sessions TraceGuard can read. */
+export const READS = new Set<string>(['claude-code', 'codex'])
+export const ONLY_THESE = 'TraceGuard can only read past Claude Code and Codex sessions for now.'
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 /** The answer in one sentence. */
 export function usedTitle(used: Used, agent: string): string {

@@ -1,10 +1,13 @@
 import * as path from 'node:path'
+import { ranUnder } from '../commands.ts'
 import { isInside, isWindows, normal, show, type ScanContext } from '../context.ts'
 import { grantId, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
 import { HIDDEN, own, type Safe } from '../safe.ts'
+import type { Use } from '../sessions.ts'
 import { LAUNCHERS, pathGlob } from './claude-rules.ts'
 import { loadCodex, tomlKey, type Access, type PathEntry, type Profile } from './codex-load.ts'
-import { covers, type PrefixRule } from './codex-rules.ts'
+import { covers, startsWith, type PrefixRule } from './codex-rules.ts'
+import { readCodexSessions } from './codex-sessions.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
 
@@ -307,6 +310,40 @@ export const codex: Adapter = {
       for (const t of s.tools) add('mcp', 'use', own(`${s.name}: ${t.name}`), forMode(t.mode))
     }
 
+    // --- Past sessions ---
+    const roots = [...files.roots.map((r) => r.full), ...[...files.profiles.values()].flatMap((p) => p.roots.map((r) => r.value as string))].filter((r) => r !== null && !isInside(ctx, r, ctx.project)) as string[]
+    const secretAt = (file: string) => places.find((p) => p.files.some((f) => normal(ctx, f) === normal(ctx, file)) || (p.target === '.env' ? isInside(ctx, file, ctx.project) && /^\.env(\.|$)/i.test(path.basename(file)) : isInside(ctx, file, p.folder)))
+    /** The grants that one use falls under. */
+    function usedBy(use: Use): [string, true | 'maybe'][] {
+      return grants.flatMap((g) => {
+        const ran = under(g, use)
+        return ran ? [[g.id, ran] as [string, true | 'maybe']] : []
+      })
+    }
+    function under(g: Grant, use: Use): boolean | 'maybe' {
+      if (g.kind === 'command') return use.kind === 'command' && (g.target === 'Any shell command' || ranRule(g, use))
+      if (g.kind === 'network') return g.action === 'read' && use.kind === 'search'
+      if (g.kind === 'mcp') {
+        if (use.kind !== 'mcp') return false
+        const server = files.servers.find((s) => g.target === s.name || g.target.startsWith(`${s.name}: `))
+        // Its name is hidden, so it could be any of them.
+        if (!server?.key) return 'maybe'
+        return g.target === server.name ? use.name.startsWith(`mcp__${server.key}__`) : use.name === `mcp__${server.key}__${g.target.slice(server.name.length + 2)}`
+      }
+      if (use.kind !== 'read' && use.kind !== 'write') return false
+      if (g.kind === 'secret') return use.kind === 'read' && secretAt(use.path)?.target === g.target
+      if (use.kind !== g.action || (use.kind === 'read' && secretAt(use.path))) return false
+      if (g.target === 'Project files') return isInside(ctx, use.path, ctx.project)
+      if (g.target === 'Files outside the project') return !isInside(ctx, use.path, ctx.project) && !roots.some((r) => isInside(ctx, use.path, r))
+      // A folder or a pattern from your settings. Its text may be shortened here, so this only rules it out when nothing could match.
+      return 'maybe'
+    }
+    function ranRule(g: Grant, use: Use & { kind: 'command' }): boolean | 'maybe' {
+      const rules = files.rules.filter((r) => (r.pattern ? `${r.text} *` : `(hidden command: ${r.source.file}, line ${r.source.line})`) === g.target)
+      const answers = rules.flatMap((r) => (!r.pattern || use.text === null ? ['maybe' as const] : r.pattern[0]!.map((word) => ranUnder(word, use.text!, use.tool, (_, line) => startsWith(r.pattern!, line)))))
+      return answers.includes(true) || (answers.includes('maybe') && 'maybe')
+    }
+
     // --- Fixes ---
     const swap = (vals: { source: Source }[], line: string | null): Change[] => vals.map((v, i) => ({ file: v.source.file, line: v.source.line, remove: v.source.says, add: line !== null && i === 0 ? [own(line)] : [] }))
     const fix = (title: string, text: string, changes: Change[]): Fix => {
@@ -324,6 +361,33 @@ export const codex: Adapter = {
       return decision === 'ask' ? `Codex will ask before ${asked}.` : decision === 'deny' ? `Codex will refuse to ${refused}, because it is set not to ask.` : `Another setting decides whether Codex can ${refused}.`
     }
     const dropRules = (rules: PrefixRule[]): Change[] => swap(rules, null)
+
+    /** Takes one unused thing away. Null when no single setting gives it. */
+    function remove(id: string): Fix | null {
+      const g = grants.find((x) => x.id === id)!
+      const mine = (sources: Source[]) => !files.broken && sources.every((s) => s.scope !== 'managed')
+      if (g.kind === 'command' && g.target !== 'Any shell command') {
+        const same = files.rules.filter((r) => r.decision === 'allow' && r.pattern && `${r.text} *` === g.target)
+        // Without a sandbox, or with a wider rule, it would still run without asking.
+        if (!same.length || free || strict || box.kind !== 'box' || !mine(same.map((r) => r.source)) || files.rules.some((r) => r.decision === 'allow' && !same.includes(r) && covers(r, same[0]!.pattern!))) return null
+        const { decision } = escalate([])
+        return fix("Take it out if you don't need it", `Codex will run this inside the sandbox${decision === 'ask' ? ', and ask if it needs more' : decision === 'deny' ? ', and refuse if it needs more' : ''}.`, dropRules(same))
+      }
+      if (g.kind === 'network' && g.action === 'read') {
+        const line = 'web_search = "disabled"'
+        if (!mine(files.search ? [files.search.source] : [])) return null
+        return fix("Turn web search off if you don't need it", 'Codex can\'t search the web until you turn it on again.', files.search ? swap([files.search], line) : [{ file: files.userFile, line: null, remove: null, add: [own(line)], where: own('at the top') }])
+      }
+      if (g.kind === 'mcp') {
+        const server = files.servers.find((s) => s.name === g.target && s.mode?.value === 'approve')
+        const tools = files.servers.flatMap((s) => s.tools.map((t) => ({ name: `${s.name}: ${t.name}`, mode: t.mode })))
+        const mode = server ? server.mode! : tools.find((t) => t.name === g.target && t.mode.value === 'approve')?.mode
+        // One of its tools could be approved on its own.
+        if (!mode || !mine([mode.source]) || (server && server.tools.some((t) => t.mode.value === 'approve')) || escalate([], 'mcp_elicitations').decision !== 'ask' || !mode.source.says.endsWith('"approve"')) return null
+        return fix("Make it ask if you don't need it often", 'Codex will ask before it uses this.', swap([mode], `${mode.source.says.slice(0, -'"approve"'.length)}"prompt"`))
+      }
+      return null
+    }
 
     const isEnv = (target: Safe) => target === '.env'
     const denyLine = (target: Safe) => (isEnv(target) ? '"**/.env*" = "deny"' : `"${target}" = "deny"`)
@@ -423,6 +487,7 @@ export const codex: Adapter = {
         unattended: () => fix('Turn the sandbox back on', 'Codex will work inside the project and refuse to go further, because it is still set not to ask. This won\'t stop you from starting it with a flag that skips the sandbox.', boxOn()),
       },
       problems: files.problems,
+      usage: { read: readCodexSessions, match: usedBy, remove, narrow: () => null },
       cannotSee: [
         'Flags you start Codex with, such as --yolo, --sandbox or --profile.',
         'Choices made during a session, such as approving one command.',
