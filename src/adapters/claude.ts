@@ -5,7 +5,8 @@ import { own, type Safe } from '../safe.ts'
 import { loadClaude, type Folder, type Mode, type ServerDef, type Settings } from './claude-load.ts'
 import { anyCommandRules, anySiteRules, commandRules, commandText, coversCommand, domainRules, fileRules, isIgnoredPathRule, mcpRules, samplePath, wholeTool, type List, type RuleEntry, type RuleSet } from './claude-rules.ts'
 import { ranUnder } from '../commands.ts'
-import type { Use } from './claude-sessions.ts'
+import { readClaudeSessions } from './claude-sessions.ts'
+import type { Use } from '../sessions.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
 
@@ -415,6 +416,7 @@ export const claude: Adapter = {
       problems: files.problems,
       cannotSee: limits(all),
       usage: {
+        read: readClaudeSessions,
         match: (use) => [...tests].flatMap(([id, test]) => {
           const ran = test(use)
           return ran ? [[id, ran] as [string, true | 'maybe']] : []

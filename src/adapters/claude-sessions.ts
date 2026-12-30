@@ -1,19 +1,8 @@
-// Reads which tools Claude Code used in past sessions. Only runs when someone asks for it.
-// Messages, replies and results are never passed on. Commands and paths go straight to the
-// caller, which turns them into counts.
+// Reads which tools Claude Code used in past sessions.
 import * as path from 'node:path'
 import { isInside, normal, type ScanContext } from '../context.ts'
 import type { Line } from '../reader.ts'
-
-/** One thing an agent did. This is raw text from a session, so it must never be kept or shown. */
-export type Use =
-  /** `search` looks through everything below the path. `astray` means its pattern may lead elsewhere. */
-  | { kind: 'read' | 'write'; path: string; search?: boolean; astray?: boolean }
-  /** Null when it may have run any command. */
-  | { kind: 'command'; tool: 'Bash' | 'PowerShell'; text: string | null }
-  | { kind: 'site'; domain: string }
-  | { kind: 'search' }
-  | { kind: 'mcp'; name: string }
+import { AN_HOUR, ENTRY, isObject, LONGEST_PATH, MOST_BROKEN, MOST_HELD, MOST_TIME, parseLine, text, type Json, type SessionCount, type Use } from '../sessions.ts'
 
 interface Call {
   uses: Use[]
@@ -22,44 +11,13 @@ interface Call {
   doubt: boolean
 }
 
-export interface SessionCount {
-  sessions: number
-  /** Session files or folders that could not be read. */
-  unreadable: number
-  /** Lines or tool calls that TraceGuard doesn't know, or that have no clear answer. */
-  unknown: number
-}
-
-type Json = Record<string, unknown>
-const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
-const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
-
-/** Characters of calls to remember from one file while waiting for their answers. No real session comes close. */
-const MOST_HELD = 64 * 1024 * 1024
-/** What remembering anything costs, however short it is. */
-const ENTRY = 100
-/** A line this long is checked before it is parsed. */
-const LONG_LINE = 1024 * 1024
-/** Lists, objects and commas in one line. Each costs far more memory than it takes in the file. */
-const MOST_PARTS = 500_000
 /** More files than this in one call is not real. */
 const MOST_FILES = 1000
-/** In milliseconds. Whatever is in the files, reading them ends soon after this. */
-const MOST_TIME = 20_000
-/** No real path is longer. */
-const LONGEST_PATH = 4096
-/** A file with this many broken lines is not a session. */
-const MOST_BROKEN = 1000
-const AN_HOUR = 60 * 60 * 1000
 
 /** Claude Code names a project's folder after its path, with a dash for everything but letters and numbers. */
 export const sessionFolder = (project: string) => project.replace(/[^A-Za-z0-9]/g, '-')
 
-/**
- * `onUse` gets `sure: false` for a call that may not have run.
- * `blind` means something could not be understood at all, so any access could be missing from the answer.
- */
-export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void, mostTime = MOST_TIME): SessionCount & { blind: boolean } {
+export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void, mostTime = MOST_TIME): SessionCount {
   const count = { sessions: 0, unreadable: 0, unknown: 0, blind: false }
   const unreadable = () => (count.unreadable++, (count.blind = true), false)
   const strange = () => (count.unknown++, (count.blind = true))
@@ -236,11 +194,8 @@ function* entries(lines: Iterable<Line>): Generator<{ value?: Json; broken?: tru
       yield {}
       continue
     }
-    let value: unknown
-    try {
-      if (line.length > LONG_LINE && tooManyParts(line)) throw new SyntaxError()
-      value = JSON.parse(line)
-    } catch {
+    const value = parseLine(line)
+    if (value === undefined) {
       yield { broken: true }
       if (++broken >= MOST_BROKEN) return
       continue
@@ -251,28 +206,6 @@ function* entries(lines: Iterable<Line>): Generator<{ value?: Json; broken?: tru
     else if (isObject(value.message) && value.type !== 'api-request-blob') yield { broken: true }
     else yield {}
   }
-}
-
-/** Text can hold any number of brackets, so only those outside it count. */
-function tooManyParts(line: string): boolean {
-  let parts = 0
-  for (let i = 0; i < line.length; i++) {
-    const c = line.charCodeAt(i)
-    if (c === 34) {
-      // To the end of the text. A quote after an odd number of backslashes is still inside.
-      for (let end = i; ; ) {
-        end = line.indexOf('"', end + 1)
-        if (end === -1) return false
-        let slashes = 0
-        while (line.charCodeAt(end - 1 - slashes) === 92) slashes++
-        if (slashes % 2 === 0) {
-          i = end
-          break
-        }
-      }
-    } else if ((c === 44 || c === 91 || c === 123) && ++parts > MOST_PARTS) return true
-  }
-  return false
 }
 
 const AGENT_PARTS = new Set(['text', 'thinking', 'redacted_thinking', 'tool_use'])

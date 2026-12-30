@@ -1,4 +1,5 @@
 import * as nodeFs from 'node:fs'
+import * as zlib from 'node:zlib'
 import { own, type Safe } from './safe.ts'
 
 /** The only file calls TraceGuard makes. None of them can write. */
@@ -39,6 +40,10 @@ export type Line = string | { bad: 'long' | 'lost' }
 export type SessionResult = { status: 'ok'; lines: () => Iterable<Line> } | Exclude<ReadResult, { status: 'ok' }>
 
 const MAX_BYTES = 64 * 1024 * 1024
+/** A compressed file can grow enormously, and it has to be unpacked in one go. */
+const MAX_UNPACKED = 256 * 1024 * 1024
+/** Enough of a compressed file to see its first line. */
+const FIRST_PART = 128 * 1024
 const SECRET_FILES = [
   /(^|\/)\.env(\.[^/]*)?$/i,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$/i,
@@ -50,8 +55,8 @@ const SECRET_FILES = [
 
 export const isSecretFile = (path: string) => SECRET_FILES.some((r) => r.test(path.replaceAll('\\', '/')))
 
-/** Agents save past sessions as .jsonl. No settings file ends like that. */
-const isSession = (path: string) => /\.jsonl[. ]*$|~\d+\.jso$/i.test(path)
+/** Agents save past sessions as .jsonl. Codex packs old ones as .jsonl.zst, and adds more to the name while it moves one. No settings file has such a name, or is in these folders, wherever the agent's own folder is. */
+const isSession = (path: string) => /\.jsonl[^\\/]*$|\.zst[. ]*$|~\d+\.jso$|[\\/]\.codex[\\/]sessions[\\/]|[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/]|[\\/]archived_sessions[\\/]|[\\/]\.claude[\\/]projects[\\/]/i.test(path)
 /** Windows can also name a file's content as file::$DATA, which would get past every check on the name. */
 const isStream = (path: string) => /:\$[a-z_]+$/i.test(path)
 
@@ -98,7 +103,7 @@ export class Reader {
       return line
     }
     try {
-      for (const piece of this.#fs.pieces(real)) {
+      for (const piece of /\.zst$/i.test(real) ? this.#unpack(real) : this.#fs.pieces(real)) {
         let from = 0
         for (let to; (to = piece.indexOf(10, from)) !== -1; from = to + 1) {
           // Blank lines say nothing, and a file can have millions.
@@ -115,6 +120,27 @@ export class Reader {
       errorCode(error)
       yield { bad: 'lost' }
     }
+  }
+
+  /** The start comes first, because that is often all the caller needs. */
+  *#unpack(real: string): Generator<Buffer> {
+    // Node has this from 22.15.
+    if (typeof zlib.zstdDecompressSync !== 'function') throw Object.assign(new Error(), { code: 'TRACEGUARD_OLD_NODE' })
+    const packed: Buffer[] = []
+    let size = 0
+    let given = 0
+    for (const piece of this.#fs.pieces(real)) {
+      if ((size += piece.length) > MAX_UNPACKED) throw Object.assign(new Error(), { code: 'TRACEGUARD_TOO_BIG' })
+      packed.push(Buffer.from(piece))
+      if (packed.length > 1) continue
+      const first = zlib.zstdDecompressSync(piece.subarray(0, FIRST_PART), { finishFlush: zlib.constants.ZSTD_e_flush, maxOutputLength: MAX_BYTES })
+      given = first.length
+      yield first
+    }
+    const whole = Buffer.concat(packed)
+    if (!isWhole(whole)) throw Object.assign(new Error(), { code: 'TRACEGUARD_CUT_SHORT' })
+    const all = zlib.zstdDecompressSync(whole, { maxOutputLength: MAX_UNPACKED })
+    for (; given < all.length; given += 1024 * 1024) yield all.subarray(given, given + 1024 * 1024)
   }
 
   /** Decides if a file may be opened, without opening it. */
@@ -184,6 +210,26 @@ export class Reader {
       return code === 'ENOENT' || code === 'ENOTDIR' ? [] : null
     }
   }
+}
+
+/**
+ * Is this exactly one complete zstd frame? Node 22 says nothing when a file was cut short, or when more follows the
+ * first frame. This only follows the sizes in the format (RFC 8878), without unpacking anything.
+ */
+export function isWhole(file: Buffer): boolean {
+  if (file.length < 6 || file.readUInt32LE(0) !== 0xfd2fb528) return false
+  const about = file[4]!
+  const single = (about >> 5) & 1
+  const sizeBytes = [single, 2, 4, 8][about >> 6]!
+  let at = 5 + (single ? 0 : 1) + [0, 1, 2, 4][about & 3]! + sizeBytes
+  for (let last = false; !last; ) {
+    if (at + 3 > file.length) return false
+    const block = file.readUIntLE(at, 3)
+    last = (block & 1) === 1
+    // A block of one repeated byte holds only that byte.
+    at += 3 + (((block >> 1) & 3) === 1 ? 1 : block >> 3)
+  }
+  return at + ((about >> 2) & 1) * 4 === file.length
 }
 
 function failed(error: unknown): Exclude<ReadResult, { status: 'ok' }> {

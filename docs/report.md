@@ -32,7 +32,7 @@ Some risks can show up even with careful settings.
 - **Report** starts with the most serious risks. Pick a red phrase to see its fix. Everything else is listed below, with the reason, the file and the line.
 - **All access** lists everything TraceGuard could work out, with one column for each agent. Red marks access that is part of a risk. Select any answer to see the settings behind it.
 - **What changed** compares this scan with a report you saved earlier. [How to use it](fix.md#check-that-it-worked)
-- **Used** compares what your agent can do with what it did in past Claude Code sessions. It stays off until you turn it on. [How to use it](#see-what-was-used)
+- **Used** compares what your agent can do with what it did in past Claude Code and Codex sessions. It stays off until you turn it on. [How to use it](#see-what-was-used)
 
 The report in your terminal has the same risks. It also lists every "Can't tell", grouped by reason.
 
@@ -44,15 +44,15 @@ Open the **Used** tab and press **Read past sessions**. In a terminal, use:
 traceguard-cli scan --used
 ```
 
-This compares what Claude Code can do without asking with what it did in this project in the last 30 days. It works only for Claude Code so far. [What it reads](privacy.md#past-sessions-only-if-you-ask)
+This compares what Claude Code and Codex can do without asking with what they did in this project in the last 30 days. It doesn't work for Antigravity CLI yet. [What it reads](privacy.md#past-sessions-only-if-you-ask)
 
 | Answer | What it means |
 |---|---|
-| **Not seen** | No session it read shows this. If taking out a rule makes Claude Code ask next time, it shows how. |
+| **Not seen** | No session it read shows this. Where changing one setting makes the agent ask or stop next time, it shows how. |
 | **Used** | How many times, and when it was last used. If any command is allowed but only a few well-known programs ran, it suggests allowing just those, unless that could allow something new. |
 | **Can't tell** | A command or a skill could have done this without naming it, it ran in the background, the call failed or has no clear answer, a search could have looked there, part of a session couldn't be read or understood, or there are no sessions. |
 
-**"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, sessions Claude Code has deleted, and commands run by a skill you started yourself by typing its name. Claude Code can also change how it saves sessions, and TraceGuard can't notice every change. It counts what it can't understand, tells you, and then says "Can't tell" instead of "Not seen".
+**"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, sessions that were deleted, and commands run by a skill you started yourself by typing its name. Codex often runs commands from code it wrote earlier, and then the session doesn't show them all. So its command rules often say "Can't tell", while web search and MCP servers get a clear answer. Sessions in Codex's older format always give "Can't tell". Both agents can also change how they save sessions, and TraceGuard can't notice every change. It counts what it can't understand, tells you, and then says "Can't tell" instead of "Not seen".
 
 ## Use the JSON
 

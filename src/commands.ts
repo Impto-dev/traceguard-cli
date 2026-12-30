@@ -8,7 +8,7 @@ const STARTS_ANYTHING = /^(bash|sh|zsh|dash|fish|cmd|powershell|pwsh|python[\d.]
 /** Words that decide whether the rest of the line runs. */
 const DECIDES = new Set(['if', 'then', 'else', 'elif', 'elseif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'function', 'select', 'foreach', 'try', 'catch', 'finally', 'switch', 'param', 'exit', 'return', 'break', 'continue', 'exec', 'set', 'shopt', 'trap', 'alias', 'throw', '!', '[[', 'coproc'])
 /** Longer lines are not worth the time, and nobody can check them. */
-const MOST_TEXT = 10_000
+export const MOST_TEXT = 10_000
 
 /** The only program names that are ever shown. Any other word in a session could be private. */
 const KNOWN = `

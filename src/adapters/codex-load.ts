@@ -5,6 +5,7 @@ import type { Change, Problem, Scope, Source } from '../model.ts'
 import { parseJson, parseToml, type Parsed, type Raw } from '../parse.ts'
 import { HIDDEN, own, safeText, safeUrl, secretType, type Safe, type SecretType } from '../safe.ts'
 import { makeRule, parseRules, type PrefixRule } from './codex-rules.ts'
+import { codexHome } from './codex-sessions.ts'
 import { readCommand, variableName, type PackageUse } from './servers.ts'
 import type { ServerFact } from './types.ts'
 
@@ -46,6 +47,8 @@ export interface CodexServer {
   mode: Val | null
   tools: { name: Safe; mode: Val }[]
   offTools: { name: Safe; source: Source }[]
+  /** When set, only these tools are switched on. */
+  onlyTools: { value: Set<Safe>; source: Source } | null
   pkg: PackageUse | null
   secrets: ServerFact['secrets']
   /** It says how to start or reach the server, so it isn't only a tweak to another file's entry. */
@@ -113,8 +116,7 @@ export const tomlKey = (name: Safe): Safe => own(/^[\w-]+$/.test(name) || name =
 export function loadCodex(ctx: ScanContext): CodexFiles {
   const problems: Problem[] = []
   const lookedIn: Safe[] = []
-  const custom = ctx.env.CODEX_HOME
-  const home = custom ? path.resolve(ctx.project, custom) : path.join(ctx.home, '.codex')
+  const home = codexHome(ctx)
   let broken = false
   let anyFile = false
 
@@ -418,7 +420,7 @@ function readServers(layers: Layer[]): CodexServer[] {
       const name = safeText(rawName)
       const src = (line: number, says: string): Source => ({ file, line, scope, says: own(says) })
       const table = `[mcp_servers.${tomlKey(name)}]`
-      const s: CodexServer = out.get(rawName) ?? { name, key: name === HIDDEN ? null : rawName, source: src(def.line, table), enabled: null, mode: null, tools: [], offTools: [], pkg: null, secrets: [], complete: false }
+      const s: CodexServer = out.get(rawName) ?? { name, key: name === HIDDEN ? null : rawName, source: src(def.line, table), enabled: null, mode: null, tools: [], offTools: [], onlyTools: null, pkg: null, secrets: [], complete: false }
       out.set(rawName, s)
       const text = (raw: Raw | undefined): Val | null => (raw?.string === undefined ? null : { value: safeText(raw.string), source: src(raw.line, `${raw === def.get('default_tools_approval_mode') ? 'default_tools_approval_mode' : 'approval_mode'} = "${safeText(raw.string)}"`) })
       s.complete ||= def.get('command') !== undefined || def.get('url') !== undefined
@@ -429,6 +431,10 @@ function readServers(layers: Layer[]): CodexServer[] {
         const mode = text(value.get('approval_mode'))
         if (mode && !s.tools.some((t) => t.name === safeText(tool))) s.tools.push({ name: safeText(tool), mode })
       }
+      const only = def.get('enabled_tools')
+      // A name that is hidden could be any of them, so then the list isn't used.
+      const named = only?.items?.map((i) => (i.string === undefined ? HIDDEN : safeText(i.string)))
+      if (only && named && !named.includes(HIDDEN)) s.onlyTools ??= { value: new Set(named), source: src(only.line, 'enabled_tools') }
       for (const item of def.get('disabled_tools')?.items ?? []) if (item.string !== undefined) s.offTools.push({ name: safeText(item.string), source: src(item.line, `disabled_tools "${safeText(item.string)}"`) })
 
       // The values go, and one line per table takes their place. Two lines with the same

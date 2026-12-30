@@ -1,7 +1,7 @@
 import type { ScanContext } from '../context.ts'
 import type { AgentId, AgentSummary, Change, Fix, Grant, Problem, Source } from '../model.ts'
 import type { Safe, SecretType } from '../safe.ts'
-import type { Use } from './claude-sessions.ts'
+import type { ReadSessions, Use } from '../sessions.ts'
 import type { PackageUse } from './servers.ts'
 
 /** An MCP server found in a config file. */
@@ -46,6 +46,8 @@ export interface AgentFixes {
 
 /** Lets past sessions be compared with the grants, using the agent's own rules. */
 export interface Usage {
+  /** Reads what this agent did in this project. Call it only when someone asks. */
+  read: ReadSessions
   /** The grants that one use falls under, by id. "maybe" when the session doesn't settle it. */
   match(use: Use): [string, true | 'maybe'][]
   /** A fix that takes one unused grant away. Null when no single rule gives it. */
