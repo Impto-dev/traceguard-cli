@@ -1,13 +1,14 @@
-<!-- Notes for 0.4.0. Change this line and "What's new" with every new version. -->
+<!-- Notes for 0.5.0. Change this line and "What's new" with every new version. -->
 See what Claude Code, Codex and Antigravity CLI can do on your computer, in plain words. Pick a project and read the report. It never changes your settings and sends nothing anywhere.
 
 ## What's new
 
-- **See what Claude Code really used.** The new **Used** tab compares what it can do without asking with what it did in this project in the last 30 days. Where it can, it shows how to take out what you don't need. In a terminal: `scan --used`
-- **It's off until you ask.** It reads your past Claude Code sessions on your computer, and shows only counts, dates and the names of well-known programs. Nothing is saved or sent. [What it reads](https://github.com/Impto-dev/traceguard-cli/blob/v{version}/docs/privacy.md#past-sessions-only-if-you-ask)
-- **It says "Can't tell" when it isn't sure.** That happens often if Claude runs a lot of commands, because a command can open files without naming them.
+- **The Used tab now covers Codex too.** It compares what Codex can do without asking with what it did in this project in the last 30 days. In a terminal: `scan --used`
+- **For Codex, expect clear answers about web search and MCP servers.** Its command rules and file reads often say "Can't tell", because its sessions don't always show which commands ran. [What the answers mean](https://github.com/Impto-dev/traceguard-cli/blob/v{version}/docs/report.md#see-what-was-used)
+- **It's still off until you ask, and nothing is saved or sent.** Codex keeps the sessions of all your projects together, so TraceGuard uses the first line of each recent one to find this project's. [What it reads](https://github.com/Impto-dev/traceguard-cli/blob/v{version}/docs/privacy.md#past-sessions-only-if-you-ask)
+- **An MCP tool that isn't in Codex's `enabled_tools` list now shows as blocked.**
 
-This works only for Claude Code so far. The pull request check works as before.
+Codex packs older sessions, and reading those needs Node 22.15 or later. The downloads below include a Node that can.
 
 Run it with Node 22 or later: `npx @traceguard/cli scan --project path/to/your/project`
 

@@ -21,10 +21,10 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: Impto-dev/traceguard-cli@v0.4.0
+      - uses: Impto-dev/traceguard-cli@v0.5.0
 ```
 
-`fetch-depth: 2` gives it the code from before the pull request. `@v0.4.0` is the version to use. For the strictest choice, put the full ID of a commit there instead, because that can never be moved.
+`fetch-depth: 2` gives it the code from before the pull request. `@v0.5.0` is the version to use. For the strictest choice, put the full ID of a commit there instead, because that can never be moved.
 
 | Option | What it does |
 |---|---|
