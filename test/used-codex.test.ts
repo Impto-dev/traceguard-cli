@@ -292,7 +292,7 @@ test('hostile Codex sessions end quickly', () => {
   assert.ok(performance.now() - start < 3000)
   // One huge command, and many rules to compare it with.
   const rules = codex(CONFIG, Array.from({ length: 480 }, (_, i) => `prefix_rule(pattern=["git", "push${i}"], decision="allow")\n`).join(''))
-  after([bash('a^'.repeat(1_000_000))], {}, rules)
+  after([bash('a^'.repeat(25_000_000))], {}, rules)
   const from = performance.now()
   assert.equal(answer(rules, 'command:run:git push7 *'), 'unknown')
   assert.ok(performance.now() - from < 3000, `${performance.now() - from}`)
@@ -341,7 +341,7 @@ test('a direct call without a record could have been anything', () => {
 test('an older kind of call without its item could have been anything', () => {
   const line = (payload: object, type = 'response_item') => `${JSON.stringify({ timestamp: daysAgo(1, NOW), type, payload })}\n`
   const shell = line({ type: 'local_shell_call', call_id: 'c1', status: 'completed', action: { type: 'exec', command: ['git', 'push'] } }) + line({ type: 'function_call_output', call_id: 'c1', output: 'zebra' })
-  const web = line({ type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'zebra' } })
+  const web = line({ type: 'web_search_call', id: 'w1', status: 'completed', action: { type: 'search', query: 'zebra' } })
   const check = (more: string, grant: string, items: Item[] = [mcp('notes', 'add')]) => {
     const m = codex()
     save(m, 'a', renumber(lines(m.context.project, items) + more))
@@ -349,8 +349,12 @@ test('an older kind of call without its item could have been anything', () => {
   }
   assert.equal(check(shell, PUSH), 'unknown')
   assert.equal(check(web, SEARCH), 'unknown')
-  assert.equal(check(web, PUSH, [search]), 'not-seen')
-  assert.equal(check(shell, PUBLISH, [command('git push')]), 'not-seen')
+  // Only its own item will do.
+  assert.equal(check(web, PUSH, [search]), 'unknown')
+  assert.equal(check(shell, PUBLISH, [command('ls')]), 'unknown')
+  assert.equal(check(web, PUSH, [{ ...search, id: 'w1' }]), 'not-seen')
+  assert.equal(check(shell, PUBLISH, [{ ...command('git push'), id: 'c1' }]), 'not-seen')
+  assert.equal(check(web.replace('"id":"w1",', ''), PUSH, [search]), 'unknown')
 })
 
 test('two sessions can use the same id for different things', () => {

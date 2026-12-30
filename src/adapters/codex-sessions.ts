@@ -21,8 +21,8 @@ const NO_ACCESS = new Set([
 /** Calls that Codex doesn't make an item for, and that need none of the access in the report. */
 const NO_ITEM = /^(wait|update_plan|tool_search|(create|get|update)_goal|request_user_input(_async)?|send_message_to_user(_async)?)$/
 
-/** Older kinds of calls, and the item that Codex should have made for each. Sessions brought over from an old format can lack it. */
-const OLDER: Record<string, RegExp> = { local_shell_call: /^CommandExecution$/, web_search_call: /^(WebSearch|web\.search)$/, image_generation_call: /^(ImageGeneration|image_gen\.generation)$/ }
+/** Older kinds of calls. Codex makes an item with the same id for each, but a session brought over from an old format can lack it. */
+const OLDER = /^(local_shell_call|web_search_call|image_generation_call)$/
 
 /** Calls that start a command. */
 const RUNS = /^(exec_command|shell|shell_command|local_shell|write_stdin)$/
@@ -119,8 +119,6 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     const asked = new Map<string, number>()
     const ran = new Map<string, number>()
     const items = new Set<string>()
-    const older = new Map<string, number>()
-    const kinds = new Map<string, number>()
     const direct = new Map<string, { at: Date; runs: boolean }>()
     let turnNow = ''
     /** Calls without an answer yet, and scripts that still run. The value says if they matter. */
@@ -178,8 +176,6 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
         const item = isObject(body.item) ? body.item : null
         const id = text(item?.id)
         if (id) items.add(id), hold(id)
-        const kind = text(item?.kind) ?? text(item?.type) ?? ''
-        for (const [call, made] of Object.entries(OLDER)) if (made.test(kind)) kinds.set(call, (kinds.get(call) ?? 0) + 1)
         // One with the id of a direct call says nothing about the scripts.
         if (item?.type === 'CommandExecution' && !(id && direct.has(id))) ran.set(turn ?? '', (ran.get(turn ?? '') ?? 0) + 1)
         if (counts) note(body.item, at, thread)
@@ -192,7 +188,6 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     for (const { counts } of open.values()) if (counts) strange()
     for (const counts of running.values()) if (counts) strange()
     if (turns.size) strange()
-    for (const [call, n] of older) if ((kinds.get(call) ?? 0) < n) strange()
     for (const [turn, n] of asked) if ((ran.get(turn) ?? 0) < n) lost ??= now
     for (const [id, { at, runs }] of direct) {
       if (items.has(id)) continue
@@ -219,9 +214,12 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
 
     function follow(part: Json, counts: boolean, at: Date): void {
       const id = text(part.call_id)
-      const kind = text(part.type) ?? ''
-      if (Object.hasOwn(OLDER, kind) && counts) older.set(kind, (older.get(kind) ?? 0) + 1)
-      if (part.type === 'custom_tool_call' || part.type === 'function_call') {
+      if (OLDER.test(text(part.type) ?? '')) {
+        const own = id ?? text(part.id)
+        if (!counts) return
+        if (own) direct.set(own, { at, runs: false }), hold(own)
+        else strange()
+      } else if (part.type === 'custom_tool_call' || part.type === 'function_call') {
         if (!id) return void (counts && strange())
         const cell = part.name === 'wait' ? cellOf(part.arguments) : null
         open.set(id, { script: part.name === 'exec' || part.name === 'wait', cell, counts })

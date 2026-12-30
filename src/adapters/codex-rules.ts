@@ -161,9 +161,11 @@ export function startsWith(rule: PrefixRule, words: (string | null)[]): boolean 
 
 /** Did this use run under the rule? "maybe" whenever its words are there but it isn't certain how they were used. */
 export function ranUnderRule(rule: PrefixRule, use: Use & { kind: 'command' }): boolean | 'maybe' {
+  // Every rule looks at every command, so a huge one isn't looked at.
+  if ((use.argv ?? []).reduce((n, a) => n + a.length, use.text?.length ?? 0) > 2 * MOST_TEXT) return 'maybe'
   // For a line that is too complicated, Codex compares the shell and its options instead.
   if (use.argv && startsWith(rule, use.argv)) return true
-  if (use.text === null || !rule.pattern || [...(use.argv ?? []), use.text].join('').length > 2 * MOST_TEXT) return 'maybe'
+  if (use.text === null || !rule.pattern) return 'maybe'
   if (splitCommand(use.text, use.tool)?.some((p) => p.sure && startsWith(rule, wordsOf(p.text, use.tool)))) return true
   if (rule.canonical && !isAscii([use.text, ...rule.pattern.flat()].join(''))) return 'maybe'
   const bare = (s: string) => s.toLowerCase().replace(/["'\\`^]/g, '').replace(/\.(exe|cmd|bat|ps1)$/, '')
