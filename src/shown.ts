@@ -1,49 +1,101 @@
-// Decides what the timeline may show of one thing an agent did. Text from a session can hold anything, so this
-// shows less rather than more. Anything long, on several lines, or that could hold a secret is not shown.
-import { knownIn } from './commands.ts'
+// Decides what the timeline may show of one thing an agent did. Text from a session can hold anything, and nobody can
+// list every way to write a secret. So a command is taken apart, and only the parts known to be harmless are shown.
+import { knownIn, splitCommand, type Shell } from './commands.ts'
 import { isInside, normal, show, type ScanContext } from './context.ts'
 import type { Step } from './model.ts'
 import type { SecretPlace } from './adapters/secrets.ts'
 import { isSecretFile } from './reader.ts'
-import { HIDDEN, looksSecret, own, safeText, type Safe } from './safe.ts'
+import { HIDDEN, looksSecret, own, safeText, visible, type Safe } from './safe.ts'
 import type { Use } from './sessions.ts'
 
-/** Longer text says little on a page, and takes long to check. */
+/** Longer names say little on a page, and take long to check. */
 const LONGEST = 500
-/** How much of a command is looked at to see what it does. */
-const LOOKED_AT = 4000
+const MOST_PARTS = 6
+const MOST_WORDS = 12
+const NAME = own('(name not shown)')
+const MORE = '…'
 
 /** A token inside a longer word, or in small letters, which the usual check could take for a name. */
 const TOKEN_INSIDE = /(gh[pousr]_|github_pat_|glpat-|xox[a-z]-|npm_|hf_|shpat_|dop_v1_|lin_api_)[a-z0-9_-]{8,}|(akia|asia)[0-9a-z]{12,}|aiza[\w-]{20,}|(sk|pk|rk)[-_](live|test|ant|proj)[-_][\w-]{8,}/i
-/** Programs and words that take a password in ways of their own. */
-const SIGNS_IN = /\b(login|log-in|signin|passwd|chpasswd|htpasswd|sshpass|keyring|vault|kinit|expect|askpass)\b|\s-p\s*["']?[^\s"'-]\S*.*@|\b(docker|podman|mysql\w*|mariadb\w*|psql|mongo\w*|7z|zip|unzip|sshpass)\b.*\s-{1,2}p(ass)?\w*[=\s]*\S/i
+const clean = (text: string) => !looksSecret(text) && !TOKEN_INSIDE.test(text)
 
-/** Text on one line and without anything that could be a secret, or null. Written in a new string, so nothing longer stays in memory. */
+/** The name of a file, a site or a tool, or null. Written in a new string, so nothing longer stays in memory. */
 function plain(raw: string): Safe | null {
   if (raw.length > LONGEST) return null
-  // A quote, a line break or an underscore can split or hide a token without changing it.
-  const joined = raw.replace(/["'\\`^]|\s*\\\r?\n\s*/g, '')
-  if (looksSecret(raw) || looksSecret(joined) || TOKEN_INSIDE.test(raw) || TOKEN_INSIDE.test(joined)) return null
-  const text = safeText(raw)
-  return text === HIDDEN ? null : own(Buffer.from(text).toString())
+  // Marks that nobody sees could split a token, so they go before the check.
+  const text = visible(raw)
+  if (!clean(text) || !clean(text.replace(/["'\\`^]/g, ''))) return null
+  const safe = safeText(text)
+  return safe === HIDDEN ? null : own(Buffer.from(safe).toString())
 }
-const NAME = own('(name not shown)')
 
-/** Only the site of an address. The rest can be private. */
-const sitesOnly = (text: string) => text
-  .replace(/\b([a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'/?#]+)[/?#][^\s"']*/gi, '$1/…')
-  .replace(/(^|[\s"'=])((?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?::\d+)?)\/[^\s"']+/gi, '$1$2/…')
+// --- What a command may show ---
+/** Programs whose arguments are file names, folders and simple words. */
+const PLAIN = new Set(`git npm pnpm yarn bun ls dir cd pwd mkdir rmdir rm mv cp cat head tail wc touch tree stat file du df chmod
+  tsc eslint prettier biome vite vitest jest webpack next turbo pytest ruff black mypy flake8 cargo rustc go gofmt dotnet gradle mvn make cmake
+  get-childitem get-content get-item set-location get-location test-path new-item remove-item copy-item move-item rename-item resolve-path`.split(/\s+/))
+/** These run a file. What comes after it is for that file, and could be anything. */
+const RUNS_FILE = new Set(['node', 'python', 'python3', 'py', 'tsx', 'deno', 'npx', 'bunx', 'ruby', 'php', 'perl', 'bash', 'sh', 'pwsh', 'powershell'])
+/** With one of these words near, a value could be a password. */
+const NEAR_SECRET = /config|login|adduser|token|auth|pass|secret|credential|key|otp|sign|user|env|set$|^--?(p|b|u|m|c|e)$/i
+/** Letters that only appear in file names, folders and simple words. No "=", which gives something a value. */
+const SIMPLE = /^[\w@.,/\\:~*+-]{1,120}$/
 
-function shownCommand(text: string): Safe {
-  const without = (why: string) => own(`(${[knownIn(text).join(', '), why].filter(Boolean).join(': ')})`)
-  const line = text.trim()
-  if (line.length > LONGEST) return without('long command, not shown')
-  // More lines are often the content of a file or a script.
-  if (/[\r\n]/.test(line) || line.includes('<<')) return without('several lines, not shown')
-  if (SIGNS_IN.test(line)) return without('hidden, it may hold a secret')
-  const shown = plain(line)
-  if (!shown) return without('hidden, it may hold a secret')
-  return own(sends(line) || /:\/\//.test(line) ? sitesOnly(shown) : shown)
+/** The words of one part, with null for a word in quotes or one that isn't written out. */
+function wordsOf(part: string): (string | null)[] {
+  const words = part.replace(/\d?&?>{1,2}&?\s*("[^"]*"|'[^']*'|[^\s"'<]+)/g, ' ').match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []
+  return words.map((w) => (/["'`$%^]/.test(w) ? null : w))
+}
+const nameOf = (word: string | null | undefined) => (word ?? '').replace(/^.*[\\/](?=.)/, '').replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase()
+
+/** The program, what it is given, and nothing that was set before it. */
+function take(part: string): { program: string; given: (string | null)[] } {
+  const words = wordsOf(part)
+  // KEY=value before a program, also with its value in quotes.
+  let at = 0
+  while (at < words.length && (words[at] === null || /^[A-Za-z_]\w*=/.test(words[at]!) || words[at] === 'sudo')) at++
+  return { program: nameOf(words[at]), given: words.slice(at + 1) }
+}
+
+function shownPart(part: string): string {
+  const { program, given } = take(part)
+  const [known] = knownIn(program)
+  if (SENDS.has(program)) {
+    const sites = targets(program, given).map((t) => t.site).filter((s): s is Safe => s !== null)
+    return [known ?? program, ...new Set(sites), MORE].slice(0, 4).join(' ')
+  }
+  if (!known && !PLAIN.has(program) && !RUNS_FILE.has(program)) return MORE
+  const name = known ?? program
+  if (!given.length) return name
+  const fits = (w: string | null) => w !== null && SIMPLE.test(w) && !w.includes('://') && !/^[\w.-]+@|:[^\\/]*@/.test(w) && clean(w)
+  if (RUNS_FILE.has(program)) return [name, fits(given[0]!) && !given[0]!.startsWith('-') ? given[0] : MORE, ...(given.length > 1 ? [MORE] : [])].join(' ').replace(/… …$/, MORE)
+  if (!PLAIN.has(program) || given.some((w, i) => w !== null && NEAR_SECRET.test(w) && !/[./\\]/.test(w) && !(/^-m$/.test(w) && given[i + 1] === null) && !/^-[a-z]$/i.test(w))) return `${name} ${MORE}`
+  const out: string[] = []
+  for (const [i, w] of given.slice(0, MOST_WORDS).entries()) {
+    // What follows a short option can be its value, and only a file or folder is clear enough to show.
+    const value = i > 0 && /^-[a-z]$/i.test(given[i - 1] ?? '') && !/^-/.test(w ?? '-') && !/[./\\]/.test(w ?? '')
+    const word = fits(w) && !value ? w! : MORE
+    if (word !== MORE || out.at(-1) !== MORE) out.push(word)
+  }
+  if (given.length > MOST_WORDS && out.at(-1) !== MORE) out.push(MORE)
+  return [name, ...out].join(' ')
+}
+
+function shownCommand(text: string, shell: Shell): Safe {
+  const parts = splitCommand(text, shell)
+  if (!parts?.length) {
+    const names = knownIn(text).join(', ')
+    return own(names ? `(${names}, and more that is not shown)` : '(command not shown)')
+  }
+  const out: string[] = []
+  for (const p of parts) {
+    const one = shownPart(p.text)
+    if (out.at(-1) !== one) out.push(one)
+    if (out.length > MOST_PARTS) break
+  }
+  const line = [...out.slice(0, MOST_PARTS), ...(out.length > MOST_PARTS && out[MOST_PARTS - 1] !== MORE ? [MORE] : [])].join('; ')
+  // The parts are harmless on their own. This is for what they could spell together.
+  return line === MORE || !clean(line) ? own('(command not shown)') : own(Buffer.from(line).toString())
 }
 
 // --- What a command does, as far as its words show ---
@@ -51,45 +103,79 @@ const OPENS = new Set(['cat', 'bat', 'less', 'more', 'head', 'tail', 'type', 'gc
 /** These open what comes first, and write what comes last. */
 const COPIES = new Set(['cp', 'copy', 'copy-item', 'scp', 'mv', 'rsync'])
 const SENDS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'invoke-webrequest', 'invoke-restmethod', 'iwr', 'irm', 'nc', 'ncat', 'netcat', 'scp', 'sftp', 'ftp', 'ssh', 'rsync'])
-const HERE = /^(\w+:\/\/)?([^/@\s]*@)?(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal)([:/]|$)/i
+const HERE = /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[?::1?\]?|host\.docker\.internal)$/i
 const EXAMPLE = /\.(example|sample|template|dist|pub)$/i
+/** Options that take no value, so what follows one can be an address. */
+const ALONE = /^(-[sSfLkIvgiOJ#]+|--(silent|show-error|fail|location|insecure|head|verbose|include|compressed|remote-name|quiet|no-verbose))$/
 
 export const isSecret = (file: string) => isSecretFile(file) && !EXAMPLE.test(file)
 
-/** Each part of a line: the program, what it is given, and where a > sends its output left out. */
-function parts(text: string): { program: string; given: string[] }[] {
-  return text.slice(0, LOOKED_AT).split(/&&|\|\||[;|&\n(){}]/).map((part) => {
-    const words = part.replace(/\d?>{1,2}\s*[^\s<]+/g, ' ').replace(/["'`]/g, '').split(/\s+/).filter(Boolean)
-    const at = words.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w) && w !== 'sudo')
-    return { program: (words[at] ?? '').replace(/^.*[\\/](?=.)/, '').replace(/\.exe$/i, '').toLowerCase(), given: words.slice(at + 1).filter((w) => !w.startsWith('-')) }
-  })
+/** Where a sending program goes. The site is null when it can't be shown. */
+function targets(program: string, given: (string | null)[]): { site: Safe | null; here: boolean }[] {
+  const bare = given.map((g) => g)
+  const site = (host: string) => ({ site: /^[\w.-]{1,253}$/.test(host) ? plain(host) : null, here: HERE.test(host) })
+  if (/^(ssh|sftp|ftp|nc|ncat|netcat)$/.test(program)) {
+    const first = bare.find((g, i) => g === null || (!g.startsWith('-') && !/^-[a-z]$/i.test(bare[i - 1] ?? '')))
+    return first === undefined ? [] : [site((first ?? '').replace(/^.*@/, '').replace(/:.*$/, ''))]
+  }
+  if (/^(scp|rsync)$/.test(program)) return bare.flatMap((g) => /^(?:[^@/\\\s]*@)?([^:/\\\s]{2,}):/.exec(g ?? '')?.[1] ?? []).map(site)
+  const out: ReturnType<typeof site>[] = []
+  for (const [i, g] of bare.entries()) {
+    if (g === null) continue
+    const address = /^(?:--url=)?([a-z][a-z0-9+.-]*:\/\/\S+)$/i.exec(g)?.[1]
+    const before = bare[i - 1]
+    const host = /^((?:[\w-]+\.)+[a-z]{2,}|localhost|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#].*)?$/i.exec(g)?.[1]
+    // An address given to an option such as --proxy, or a file such as -o x.json, isn't where it goes.
+    const free = i === 0 || before === null || !before!.startsWith('-') || ALONE.test(before!) || before === '--url'
+    if (address && free) try {
+      out.push(site(new URL(address).hostname))
+    } catch {
+      out.push({ site: null, here: false })
+    }
+    else if (host && free) out.push(site(host))
+  }
+  return out
 }
-/** Where in the line it opens a secret file, or -1. */
-const opensSecret = (text: string) => parts(text).findIndex(({ program, given }) => (OPENS.has(program) ? given : COPIES.has(program) ? given.slice(0, -1) : []).some(isSecret))
-/** Where in the line it reaches another computer, or -1. The last place counts, because that is after more of the line. */
-const sendsAt = (text: string) => parts(text).findLastIndex(({ program, given }) => {
-  if (!SENDS.has(program)) return false
-  const there = given.filter((g) => !HERE.test(g))
-  return /^(scp|rsync)$/.test(program) ? there.some((g) => /^[^\\/]{2,}:/.test(g)) : there.some((g) => /:\/\/|\.[a-z]{2,}|@/i.test(g)) || (/^(ssh|sftp|ftp|nc|ncat|netcat)$/.test(program) && there.length > 0)
-})
-const sends = (text: string) => sendsAt(text) !== -1
+
+/** What a command opens and sends. `doubt` means its answer doesn't prove that both of them ran and worked. */
+function doing(text: string, shell: Shell): { opened: boolean; sent: boolean; both: boolean; doubt: boolean } {
+  const split = splitCommand(text, shell)
+  // Too complicated to split, so this only has a rough look at the start.
+  const parts = split ?? text.slice(0, 4000).split(/&&|\|\||[;|&\n(){}]/).map((t) => ({ text: t, sure: false }))
+  let [opened, sent, both, doubt] = [false, false, false, !split || text.includes('||')]
+  for (const part of parts) {
+    // Quotes only matter for what is shown.
+    const { program, given } = take(split ? part.text.replace(/(["'])([^"'$`]*)\1/g, (all, _, inside: string) => (/\s/.test(inside) ? all : inside)) : part.text.replace(/["'`]/g, ''))
+    const names = given.filter((g): g is string => g !== null && !g.startsWith('-'))
+    const opens = (OPENS.has(program) ? names : COPIES.has(program) ? names.slice(0, -1) : []).some(isSecret)
+    const sends = SENDS.has(program) && targets(program, given).some((t) => !t.here)
+    if ((opens || sends) && !part.sure) doubt = true
+    opened ||= opens
+    sent ||= sends
+    // Only what comes after opening it can carry it.
+    both ||= sends && opened
+  }
+  return { opened, sent, both, doubt: doubt && (opened || sent) }
+}
 
 export function shownStep(ctx: ScanContext, places: SecretPlace[], use: Use): Omit<Step, 'at' | 'outcome'> {
   if (use.kind === 'search') return { kind: 'online', what: own('Web search') }
-  if (use.kind === 'site') return { kind: 'online', what: plain(use.domain) ?? NAME, sends: true }
-  if (use.kind === 'mcp') return { kind: 'mcp', what: plain(use.name.slice(0, LONGEST + 1).replace(/^mcp__/, '').replace(/__/, ': ').replace(/: $/, '')) ?? NAME }
+  if (use.kind === 'site') return { kind: 'online', what: plain(use.domain) ?? NAME, ...(HERE.test(use.domain) ? {} : { sends: true as const }) }
+  if (use.kind === 'mcp') {
+    const name = use.name.length > LONGEST ? null : plain(use.name.replace(/^mcp__/, '').replace(/__/, ': ').replace(/: $/, ''))
+    return { kind: 'mcp', what: name ?? NAME }
+  }
   if (use.kind === 'command') {
     if (use.text === null) return { kind: 'command', what: own('(a command that the session does not name)') }
-    const [opened, sent] = [opensSecret(use.text), sendsAt(use.text)]
+    const { opened, sent, both, doubt } = doing(use.text, use.tool)
     return {
-      kind: 'command', what: shownCommand(use.text),
-      ...(opened !== -1 ? { secret: true as const } : {}), ...(sent !== -1 ? { sends: true as const } : {}),
-      ...(opened !== -1 && sent >= opened ? { both: true as const } : {}),
+      kind: 'command', what: shownCommand(use.text, use.tool), ...(opened ? { secret: true as const } : {}), ...(sent ? { sends: true as const } : {}),
+      ...(both ? { both: true as const } : {}), ...(doubt ? { doubt: true as const } : {}),
     }
   }
   const outside = !isInside(ctx, use.path, ctx.project)
   // A search looks at names, or at many files. It isn't the same as opening one.
   const secret = use.kind === 'read' && !use.search && !EXAMPLE.test(use.path) && (isSecret(use.path) || places.some((p) => p.files.some((f) => normal(ctx, f) === normal(ctx, use.path))))
-  const what = use.path.length > LONGEST ? null : normal(ctx, use.path) === normal(ctx, ctx.project) ? own('The project folder') : plain(show(ctx, use.path))
+  const what = use.path.length > LONGEST ? null : normal(ctx, use.path) === normal(ctx, ctx.project) ? own('The project folder') : plain(show(ctx, visible(use.path)))
   return { kind: use.kind, what: what && what !== HIDDEN ? what : NAME, ...(outside ? { outside: true as const } : {}), ...(secret ? { secret: true as const } : {}) }
 }

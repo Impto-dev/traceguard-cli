@@ -144,6 +144,8 @@ export interface Step {
   sends?: true
   /** One command that opened a secret file and then reached another computer. */
   both?: true
+  /** It ran, but its answer doesn't prove that each part of it did. */
+  doubt?: true
 }
 export interface Session {
   agent: AgentId

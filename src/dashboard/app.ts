@@ -60,10 +60,11 @@ function notice(text: string | null) {
 function stop(text = WORDS.stopped) {
   stopped = true
   // It says it has stopped, so nothing from a session may stay behind.
-  if (used || timeline) {
-    forgetSessions()
-    draw()
-  }
+  const shown = document.getElementById('stop-timeline') ?? document.getElementById('stop-used')
+  forgetSessions()
+  if (shown && report) draw()
+  // The project is already closed, so there is nothing to go back to.
+  else if (shown) get('main').replaceChildren(el('h1', {}, 'TraceGuard has stopped.'))
   notice(text)
   for (const id of ['rescan', 'back', 'quit']) (get(id) as HTMLButtonElement).disabled = true
 }

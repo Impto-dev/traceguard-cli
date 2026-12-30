@@ -43,14 +43,15 @@ export function standsOut(s: Session): Stand[] {
     return all.length > 3 ? `${all[0]} to ${all.at(-1)}` : joinWords(all)
   }
   // Something that failed or was cut off may still have happened, and a headline has to say so.
-  const sure = (steps: Step[]) => steps.some((x) => x.outcome === 'done')
+  const worked = (x: Step) => x.outcome === 'done' && !x.doubt
+  const sure = (steps: Step[]) => steps.some(worked)
   const ran = s.steps.filter((x) => x.outcome !== 'refused')
   const secret = ran.filter((x) => x.secret)
-  const first = secret.find((x) => x.outcome === 'done') ?? secret[0]
+  const first = secret.find(worked) ?? secret[0]
   if (first) {
-    const online = ran.filter((x) => (x === first ? x.both : x.sends && (x.at > first.at || (x.at === first.at && ran.indexOf(x) > ran.indexOf(first))) && (!x.secret || x.both)))
-    const certain = first.outcome === 'done' && sure(online)
-    const opened = first.outcome === 'done' ? 'It opened a secret file' : 'It may have opened a secret file'
+    const online = ran.filter((x) => (x === first ? x.both : x.sends && (x.at > first.at || (x.at === first.at && ran.indexOf(x) > ran.indexOf(first)))))
+    const certain = worked(first) && sure(online)
+    const opened = worked(first) ? 'It opened a secret file' : 'It may have opened a secret file'
     if (online.length && certain) out.push({ title: `${opened}, then went online`, text: `${at([first, online.at(-1)!])}. TraceGuard can't see what was sent.`, what: names([...secret, ...online]), risk: true })
     else out.push({ title: opened, text: `${at(secret)}.${online.length ? ' It may have gone online afterwards.' : ''}`, what: names([...secret, ...online]) })
   }
@@ -80,7 +81,7 @@ export function drawTimeline(report: Report, page: TimelinePage): Child[] {
       el('p', { class: 'why' }, 'TraceGuard can read past sessions for this project and show what stands out in each one.'),
       el('div', { class: 'fix' },
         el('h2', {}, 'What it shows'),
-        el('p', {}, 'Short commands, file names and site names from the last 30 days, on this page only. Anything that looks like a secret is hidden, but a password in plain words can slip through, and a command can hold private words. Be careful with screenshots. Your messages, the replies and results are never shown. Nothing is saved or sent.'),
+        el('p', {}, 'The main parts of commands, file names and site names from the last 30 days, on this page only. The rest of a command is left out, because it could hold a secret. A file name can still be private, so look before you share a screenshot. Your messages, the replies and results are never shown. Nothing is saved or sent.'),
         el('div', { class: 'act' }, el('button', { type: 'button', class: 'go', id: 'read-timeline', click: page.read }, 'Show past sessions'), el('span', {}, 'Off again when you close or refresh this page.'))),
     ]
   }
