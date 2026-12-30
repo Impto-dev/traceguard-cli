@@ -65,7 +65,7 @@ function take(part: string): { program: string; given: string[] } {
   return { program: nameOf(words[at]), given: words.slice(at + 1).map((w) => w.replace(/["']/g, '')) }
 }
 
-function shownPart(part: string): string {
+function shownPart(part: string, shell: Shell): string {
   const { program, given } = take(part)
   const known = knownIn(program)[0] as string | undefined
   const rest = (n: number) => (given.length > n ? ` ${MORE}` : '')
@@ -86,9 +86,9 @@ function shownPart(part: string): string {
   if (!FILES.has(program)) return known ? `${known}${rest(0)}` : MORE
   const out: string[] = [known ?? program]
   for (const [i, w] of (simple ? given : []).slice(0, MOST_WORDS).entries()) {
-    // Any other option could have a value after it, and that could be anything.
+    // Any other option could have a value after it, and that could be anything. PowerShell also takes the start of an option's name.
     const option = w.startsWith('-') && !/^-\d+$/.test(w)
-    if (!isFileName(w) || (option && !FILE_OPTION.test(w) && !/^-[a-z]{1,4}$/i.test(w))) return [...out, MORE].join(' ')
+    if (!isFileName(w) || (option && !FILE_OPTION.test(w) && (shell === 'PowerShell' || !/^-[a-z]{1,4}$/i.test(w)))) return [...out, MORE].join(' ')
     out.push(w)
     if (option && !FILE_OPTION.test(w) && TAKES_VALUE[program]?.test(w) && i + 1 < given.length) return [...out, MORE].join(' ')
   }
@@ -105,7 +105,7 @@ function shownCommand(text: string, shell: Shell): Safe {
   }
   const out: string[] = []
   for (const p of parts) {
-    const one = shownPart(p.text)
+    const one = shownPart(p.text, shell)
     if (out.at(-1) !== one) out.push(one)
     if (out.length > MOST_PARTS) break
   }
@@ -123,22 +123,30 @@ const HERE = /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[?::1?\]?|host
 const EXAMPLE = /\.(example|sample|template|dist|pub)$/i
 /** Options of each sending program that take no value, so what follows one can be where it goes. */
 const ALONE: Record<string, RegExp> = {
-  curl: /^(-[sSfLkIvgiOJN#4-6]+|--(silent|show-error|fail|fail-with-body|location|insecure|head|verbose|include|compressed|remote-name|no-buffer|url))$/,
+  curl: /^(-[sSfLkIvgiOJN#4-6]+|--(silent|show-error|fail|fail-with-body|fail-early|location|location-trusted|insecure|head|get|verbose|include|compressed|remote-name|remote-name-all|remote-header-name|no-buffer|globoff|ipv[46]|http[\d.]+|http2-prior-knowledge|tlsv1[\d.]*|ssl-reqd|basic|digest|ntlm|negotiate|anyauth|create-dirs|progress-bar|no-progress-meter|path-as-is|parallel|retry-all-errors|retry-connrefused|tcp-nodelay|url))$/,
   wget: /^(-(q|v|c|r|N|nv|nc|np|S|4|6)|--(quiet|verbose|no-verbose|continue|recursive|spider|no-check-certificate))$/,
 }
 /** Options whose value can be an address that is not where it goes. */
 const OTHER_ADDRESS = /^(-[xeoOHAdFTubcKU]|--(proxy|preproxy|referer|referrer|output|output-document|header|user-agent|data[\w-]*|form|cookie[\w-]*|config|cacert|cert|key|user|post-data|body-data))$/
 /** The same in PowerShell, where capital letters don't matter. */
 const OTHER_POWERSHELL = /^-(proxy|headers|body|outfile|infile|referer|useragent|contenttype|method|form)$/i
-/** In curl, short options can be written together, and the last one can take a value. */
-const OTHER_TOGETHER = /^-[a-zA-Z#0-9]*[xeoHAdFTubcKUXmwCEPQrtyYz]$/
+/** Short options of curl that take a value. */
+const CURL_VALUE = /[xeoHAdFTubcKUXmwCEPQrtyYzD]/
+/** Does the next word belong to this option? In curl short ones can be written together, and a value can follow at once, as in -XPOST. */
+function takesNext(program: string, option: string): boolean {
+  if (!option.startsWith('-')) return false
+  if (option.startsWith('--')) return (program === 'curl' || program === 'wget') && !option.includes('=') && !ALONE[program]!.test(option)
+  if (program !== 'curl') return false
+  const first = [...option.slice(1)].findIndex((c) => CURL_VALUE.test(c))
+  return first !== -1 && first === option.length - 2
+}
 const SSH_VALUE: Record<string, RegExp> = { ssh: /^-[bBcDEeFIiJLlmOopQRSWw]$/, sftp: /^-[BbcDFiJloPRSsX]$/, nc: /^-[iIopqsTwXxVm]$/ }
 
 export const isSecret = (file: string) => isSecretFile(file) && !EXAMPLE.test(file)
 
 /** Where a sending program goes. The site is null when it can't be shown. */
 function targets(program: string, given: string[]): { site: Safe | null; here: boolean }[] {
-  const site = (host: string) => ({ site: /^[\w.-]{1,253}$/.test(host) ? plain(host) : null, here: HERE.test(host) })
+  const site = (host: string) => ({ site: /^[\w.-]{1,253}$/.test(host) ? plain(host) : null, here: HERE.test(host.replace(/\.$/, '')) })
   if (/^(ssh|sftp|ftp|nc|ncat|netcat)$/.test(program)) {
     const first = given.find((g, i) => !g.startsWith('-') && !(SSH_VALUE[program] ?? SSH_VALUE.nc!).test(given[i - 1] ?? ''))
     return first === undefined ? [] : [site(first.replace(/^.*@/, '').replace(/^([^:]*):[^:]*$/, '$1'))]
@@ -150,8 +158,8 @@ function targets(program: string, given: string[]): { site: Safe | null; here: b
     const address = /^(?:--url=)?(?:https?|ftps?|sftp|wss?):\/\/(?:[^@/?#\s]*@)?(\[[\d:a-f]+\]|[^:/?#\s]+)/i.exec(g)?.[1]
     if (address) {
       // -O means something else in curl, where it takes no value.
-      const value = OTHER_ADDRESS.test(before) || OTHER_POWERSHELL.test(before) || (program === 'curl' && OTHER_TOGETHER.test(before))
-      if (!value || ALONE[program]?.test(before)) out.push(site(address))
+      const value = program === 'curl' ? takesNext(program, before) : OTHER_ADDRESS.test(before) || OTHER_POWERSHELL.test(before) || takesNext(program, before)
+      if (!value) out.push(site(address))
       continue
     }
     const host = /^((?:[\w-]+\.)+[a-z]{2,}|localhost|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#].*)?$/i.exec(g)?.[1]
