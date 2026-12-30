@@ -14,11 +14,15 @@ export const codexHome = (ctx: ScanContext) => (ctx.env.CODEX_HOME ? path.resolv
 /** Items that need none of the access in the report. Codex keeps what a helper did in the helper's own file. */
 const NO_ACCESS = new Set([
   'UserMessage', 'AgentMessage', 'Reasoning', 'Plan', 'HookPrompt', 'FunctionCallOutput', 'CollabAgentToolCall', 'SubAgentActivity',
-  'ContextCompaction', 'EnteredReviewMode', 'ExitedReviewMode', 'ImageGeneration',
+  'ContextCompaction', 'EnteredReviewMode', 'ExitedReviewMode',
   // A tool that the app around Codex adds. No setting here gives it.
   'DynamicToolCall',
 ])
-const EXTENSIONS: Record<string, 'search' | 'none'> = { 'web.search': 'search', 'image_gen.generation': 'none', 'clock.sleep': 'none' }
+/** Calls that Codex doesn't make an item for, and that need none of the access in the report. */
+const NO_ITEM = /^(wait|update_plan|tool_search|(create|get|update)_goal|request_user_input(_async)?|send_message_to_user(_async)?)$/
+
+/** A script that can run the same line more than once. */
+const MANY_TIMES = /\b(for|while)\b[^\n]{0,20}\(|\bdo\s*\{|=>|\bfunction\b|Array\.from/
 
 type Answer = { uses: Use[]; sure: boolean } | 'refused' | 'unclear'
 
@@ -47,21 +51,23 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
 
   const home = codexHome(ctx)
   // Archived sessions move to a folder of their own.
-  for (const name of ['sessions', 'archived_sessions']) walk(path.join(home, name), home, 0)
+  for (const name of ['sessions', 'archived_sessions']) walk(path.join(home, name), home, name, 0)
   count.sessions = sessions.size
   return count
 
-  function walk(folder: string, parent: string, depth: number): void {
+  function walk(folder: string, parent: string, own: string, depth: number): void {
     if (stop()) return
     if (ctx.reader.exists(folder) === false) return
-    if (!staysIn(folder, parent)) return void unreadable()
+    // A link in place of a folder could show another one's files as sessions.
+    const [real, above] = [ctx.reader.real(folder), ctx.reader.real(parent)]
+    if (real === null || above === null || normal(ctx, real) !== normal(ctx, path.join(above, own))) return void unreadable()
     const names = ctx.reader.list(folder)
     if (names === null) return void unreadable()
     for (const name of names) {
       if (stop()) return
       const at = path.join(folder, name)
       if (/^rollout-.*\.jsonl(\.zst)?$/i.test(name)) readFile(at, folder)
-      else if (depth < DEEPEST && /^\d+$/.test(name)) walk(at, folder, depth + 1)
+      else if (depth < DEEPEST && /^\d+$/.test(name)) walk(at, folder, name, depth + 1)
     }
   }
 
@@ -84,6 +90,16 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     /** Lines before this one were copied from the session it was forked from. */
     let first = 0
     let broken = 0
+    /** Codex numbers every line, so a missing one shows. */
+    let next = 0
+    let missing = false
+    /** Codex saves a command when it ends. One that still runs, or never got to its end, has to be noticed another way. */
+    let lost: Date | null = null
+    const asked = new Map<string, number>()
+    const ran = new Map<string, number>()
+    const items = new Set<string>()
+    const direct = new Map<string, Date>()
+    let turnNow = ''
     /** Calls without an answer yet, and scripts that still run. The value says if they matter. */
     const open = new Map<string, { script: boolean; cell: string | null; counts: boolean }>()
     const running = new Map<string, boolean>()
@@ -104,6 +120,8 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
         if (thread === null || ++broken >= MOST_BROKEN) return
         continue
       }
+      if (value.ordinal !== next) missing = true
+      next = (typeof value.ordinal === 'number' ? value.ordinal : next) + 1
       if (thread === null) {
         const cwd = text(body.cwd)
         const id = text(body.id)
@@ -112,8 +130,8 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
         thread = id
         session = text(body.session_id) ?? id
         first = Math.max(...[body.subagent_history_start_ordinal, body.forked_from_ordinal_exclusive].map((n) => (typeof n === 'number' ? n : 0)))
-        // The older format leaves commands out.
-        if (body.history_mode !== 'paginated') return void strange()
+        // The older format leaves commands out. With a history base, the start is in another file that may be gone.
+        if (body.history_mode !== 'paginated' || body.history_base) return void strange()
         continue
       }
       if (typeof value.ordinal === 'number' && value.ordinal < first) continue
@@ -124,33 +142,59 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
         continue
       }
       const counts = at >= since
-      if (value.type === 'response_item') follow(body, counts)
+      if (value.type === 'response_item') follow(body, counts, at)
       else if (value.type === 'event_msg') {
         const turn = text(body.turn_id)
+        if (body.type === 'task_started' || body.type === 'turn_started') turnNow = turn ?? ''
         if ((body.type === 'task_started' || body.type === 'turn_started') && turn && counts) turns.add(turn), hold(turn)
         else if ((body.type === 'task_complete' || body.type === 'turn_complete' || body.type === 'turn_aborted') && turn) turns.delete(turn)
         // Nothing else in the file names a command that ran.
         if (body.type !== 'item_completed') continue
         // Copied from another session, which has its own file.
         if (text(body.thread_id) !== null && body.thread_id !== thread) continue
-        if (!counts) continue
-        note(body.item, at)
+        const item = isObject(body.item) ? body.item : null
+        const id = text(item?.id)
+        if (id) items.add(id), hold(id)
+        if (item?.type === 'CommandExecution') ran.set(turn ?? '', (ran.get(turn ?? '') ?? 0) + 1)
+        if (counts) note(body.item, at, thread)
       }
       if (counts && !sessions.has(session)) sessions.add(session), hold(session)
     }
-    if (thread === null) return
+    // An empty file, one with lines taken out, or a copy that ends before its own part starts.
+    if (thread === null || missing || next < first) return void strange()
     // A command that was cut off leaves no trace, but the call or turn around it has no end.
     for (const { counts } of open.values()) if (counts) strange()
     for (const counts of running.values()) if (counts) strange()
     if (turns.size) strange()
+    for (const [turn, n] of asked) if ((ran.get(turn) ?? 0) < n) lost ??= now
+    for (const [id, at] of direct) if (!items.has(id)) lost ??= at
+    if (lost) {
+      count.unknown++
+      for (const use of ANY_COMMAND) onUse(use, lost, false)
+    }
 
-    function follow(part: Json, counts: boolean): void {
+    /** Works out how many commands a call should leave behind. */
+    function expect(part: Json, id: string, at: Date): void {
+      const name = text(part.name) ?? ''
+      const space = text(part.namespace) ?? ''
+      if (name === 'exec') {
+        const script = text(part.input) ?? ''
+        const n = script.split('exec_command').length - 1
+        if (n) asked.set(turnNow, (asked.get(turnNow) ?? 0) + n), hold(turnNow)
+        // In a loop or a function nobody can say how many. Text typed into a running program can be a command too.
+        if ((n && MANY_TIMES.test(script)) || (script.includes('write_stdin') && !/chars["']?\s*:\s*(""|''|``)/.test(script))) lost ??= at
+      } else if (name === 'write_stdin') lost ??= at
+      else if (!NO_ITEM.test(name) && space !== 'collaboration') direct.set(id, at), hold(id)
+    }
+
+    function follow(part: Json, counts: boolean, at: Date): void {
       const id = text(part.call_id)
       if (part.type === 'custom_tool_call' || part.type === 'function_call') {
         if (!id) return void (counts && strange())
         const cell = part.name === 'wait' ? cellOf(part.arguments) : null
         open.set(id, { script: part.name === 'exec' || part.name === 'wait', cell, counts })
         hold(id, cell ?? '')
+        if (counts) expect(part, id, at)
       } else if (part.type === 'custom_tool_call_output' || part.type === 'function_call_output') {
         const call = id ? open.get(id) : undefined
         // An answer to a call from before the fork.
@@ -168,13 +212,14 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     }
   }
 
-  function note(item: unknown, at: Date): void {
+  function note(item: unknown, at: Date, thread: string): void {
     if (!isObject(item)) return void strange()
     const id = text(item.id)
     if (id) {
-      if (done.has(id)) return
-      done.add(id)
-      hold(id)
+      const key = `${thread} ${id}`
+      if (done.has(key)) return
+      done.add(key)
+      hold(key)
     }
     const answer = answerOf(ctx, item)
     if (answer === 'unclear') return void strange()
@@ -203,12 +248,14 @@ function answerOf(ctx: ScanContext, item: Json): Answer {
   const type = text(item.type) ?? ''
   if (NO_ACCESS.has(type)) return { uses: [], sure: true }
   if (type === 'Extension') {
-    const kind = text(item.kind) ?? ''
-    const known = Object.hasOwn(EXTENSIONS, kind) ? EXTENSIONS[kind] : null
-    return !known ? 'unclear' : { uses: known === 'search' ? [{ kind: 'search' }] : [], sure: true }
+    if (item.kind === 'web.search') return { uses: [{ kind: 'search' }], sure: true }
+    if (item.kind === 'clock.sleep') return { uses: [], sure: true }
+    return item.kind === 'image_gen.generation' ? pictureOf(ctx, item.inputImages, item.savedPath) : 'unclear'
   }
+  if (type === 'ImageGeneration') return pictureOf(ctx, undefined, item.saved_path)
   if (type === 'WebSearch') return { uses: [{ kind: 'search' }], sure: true }
-  if (item.status === 'declined') return 'refused'
+  // An edit can be turned down after part of it was made.
+  if (item.status === 'declined' && type !== 'FileChange') return 'refused'
   const worked = item.status === 'completed'
   if (type === 'ImageView') {
     const at = pathOf(ctx, item.path)
@@ -234,18 +281,31 @@ function answerOf(ctx: ScanContext, item: Json): Answer {
   return 'unclear'
 }
 
+/** A picture can be made from files and saved to one. The session doesn't say if a setting had a part in that. */
+function pictureOf(ctx: ScanContext, from: unknown, to: unknown): Answer {
+  const given = from === undefined || from === null ? [] : from
+  if (!Array.isArray(given) || given.length > MOST_FILES) return 'unclear'
+  const reads = given.map((g) => pathOf(ctx, isObject(g) ? g.path : g))
+  const save = to === undefined || to === null ? undefined : pathOf(ctx, to)
+  if (save === null || reads.includes(null)) return 'unclear'
+  return { uses: [...reads.map((p): Use => ({ kind: 'read', path: p! })), ...(save ? [{ kind: 'write' as const, path: save }] : [])], sure: false }
+}
+
+const ANY_COMMAND: Use[] = [{ kind: 'command', tool: 'Bash', text: null }, { kind: 'command', tool: 'PowerShell', text: null }]
+
 /** Codex hands every command to a shell: the shell, its options, then one line. */
 function commandOf(given: unknown): Use[] {
   const parts = Array.isArray(given) ? given : []
+  const argv = parts.filter((p) => typeof p === 'string')
   const line = text(parts.at(-1))
   const shell = /([^\\/]*?)(\.exe)?$/i.exec(text(parts[0])?.slice(-200) ?? '')?.[1]?.toLowerCase() ?? ''
   const flag = text(parts.at(-2))?.toLowerCase()
   if (line && parts.length >= 3 && parts.length <= 6) {
-    if (/^(powershell|pwsh)$/.test(shell) && (flag === '-command' || flag === '-c')) return [{ kind: 'command', tool: 'PowerShell', text: line }]
-    if (/^(bash|zsh|sh)$/.test(shell) && (flag === '-lc' || flag === '-c')) return [{ kind: 'command', tool: 'Bash', text: line }]
+    if (/^(powershell|pwsh)$/.test(shell) && (flag === '-command' || flag === '-c')) return [{ kind: 'command', tool: 'PowerShell', text: line, argv }]
+    if (/^(bash|zsh|sh)$/.test(shell) && (flag === '-lc' || flag === '-c')) return [{ kind: 'command', tool: 'Bash', text: line, argv }]
   }
   // Another shell, or none. It ran something, but these rules can't say what.
-  return [{ kind: 'command', tool: 'Bash', text: null }, { kind: 'command', tool: 'PowerShell', text: null }]
+  return ANY_COMMAND.map((use) => ({ ...use, argv }) as Use)
 }
 
 /** Codex writes some paths as file:// addresses. */

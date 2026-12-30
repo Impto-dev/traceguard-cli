@@ -1,14 +1,18 @@
 // Reads prefix_rule(...) calls from Codex .rules files. The files are Starlark, a
 // small Python-like language. TraceGuard never runs them, so anything cleverer than
 // plain calls is reported as not understood.
+import { splitCommand, type Shell } from '../commands.ts'
 import type { Source } from '../model.ts'
 import { HIDDEN, looksSecret, own, safeText, type Safe } from '../safe.ts'
+import type { Use } from '../sessions.ts'
 
 export interface PrefixRule {
   /** Each step is a list of words that match there. Null when hidden. */
   pattern: string[][] | null
   text: Safe
   decision: 'allow' | 'prompt' | 'forbidden'
+  /** Capital letters don't matter to it. */
+  canonical: boolean
   source: Source
 }
 
@@ -101,24 +105,70 @@ export function parseRules(text: string, source: (line: number, says: Safe) => S
       if (!fields) while (++i < all.length && !(all[i]!.value === 'prefix_rule' && all[i]!.line !== all[i - 1]!.line));
       continue
     }
-    rules.push(makeRule(steps as string[][], decision as PrefixRule['decision'], (says) => source(line, says)))
+    rules.push(makeRule(steps as string[][], decision as PrefixRule['decision'], (says) => source(line, says), fields!.has('canonical_matching')))
   }
   return { rules, unclear }
 }
 
-export function makeRule(steps: string[][], decision: PrefixRule['decision'], source: (says: Safe) => Source): PrefixRule {
+export function makeRule(steps: string[][], decision: PrefixRule['decision'], source: (says: Safe) => Source, canonical = false): PrefixRule {
   const joined = steps.map((s) => (s.length === 1 ? s[0]! : `(${s.join('|')})`)).join(' ')
   const hidden = looksSecret(joined) || steps.some((s) => s.some(looksSecret))
   const text = hidden ? own('(hidden command)') : safeText(joined)
-  return { pattern: hidden || text === HIDDEN ? null : steps, text, decision, source: source(own(`prefix_rule for ${text} = "${decision}"`)) }
+  return { pattern: hidden || text === HIDDEN ? null : steps, text, decision, canonical, source: source(own(`prefix_rule for ${text} = "${decision}"`)) }
 }
 
 /** Does this rule cover every command that the other pattern covers? */
 export const covers = (rule: PrefixRule, pattern: string[][]) =>
   rule.pattern !== null && rule.pattern.length <= pattern.length && rule.pattern.every((step, i) => pattern[i]!.every((word) => step.includes(word)))
 
-/** Does this command start with the rule's words? A quote or a variable in one of them needs more care, so that is a no. */
-export function startsWith(pattern: string[][], command: string): boolean {
-  const words = command.split(/\s+/)
-  return pattern.every((step, i) => words[i] !== undefined && !/["'\\`$]/.test(words[i]!) && step.includes(words[i]!))
+/** The words of a command, without their quotes. Null for a word that is only known when it runs. */
+export function wordsOf(command: string, shell: Shell): (string | null)[] {
+  const out: (string | null)[] = []
+  let word: string | null = ''
+  let started = false
+  let quote = ''
+  const end = () => {
+    if (started) out.push(word)
+    word = ''
+    started = false
+  }
+  for (const c of command) {
+    if (quote ? c === quote : c === '"' || c === "'") {
+      quote = quote ? '' : c
+      started = true
+    } else if (!quote && /\s/.test(c)) end()
+    else {
+      started = true
+      if (quote !== "'" && (c === '$' || c === '`' || (c === '\\' && shell === 'Bash'))) word = null
+      else if (word !== null) word += c
+    }
+  }
+  end()
+  return out
+}
+
+/** Codex can ignore capital letters, and two ways to write one accent. */
+const plain = (s: string) => s.normalize('NFD').toLowerCase()
+
+/** Does a list of words start with the rule's words? */
+export function startsWith(rule: PrefixRule, words: (string | null)[]): boolean {
+  const same = (a: string, b: string) => a === b || (rule.canonical && plain(a) === plain(b))
+  return rule.pattern !== null && rule.pattern.every((step, i) => {
+    const word = words[i]
+    return typeof word === 'string' && step.some((s) => same(s, word))
+  })
+}
+
+/** Did this use run under the rule? "maybe" whenever its words are there but it isn't certain how they were used. */
+export function ranUnderRule(rule: PrefixRule, use: Use & { kind: 'command' }): boolean | 'maybe' {
+  // For a line that is too complicated, Codex compares the shell and its options instead.
+  if (use.argv && startsWith(rule, use.argv)) return true
+  if (use.text === null || !rule.pattern) return 'maybe'
+  if (splitCommand(use.text, use.tool)?.some((p) => p.sure && startsWith(rule, wordsOf(p.text, use.tool)))) return true
+  const bare = (s: string) => plain(s).replace(/["'\\`^]/g, '').replace(/\.(exe|cmd|bat|ps1)$/, '')
+  const line = bare([...(use.argv ?? []), use.text].join(' '))
+  const there = rule.pattern.map((step) => step.some((s) => line.includes(bare(s.replace(/^.*[\\/](?=.)/, '')))))
+  // Part of it is only known when it runs.
+  if (/[$`%]/.test(use.text)) return (there.includes(true) || /(^|[;|&(\s])[$&]/.test(use.text)) && 'maybe'
+  return there.every(Boolean) && 'maybe'
 }

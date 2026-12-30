@@ -14,7 +14,7 @@ If the project is part of a larger repository, it also checks the folders above 
 
 The **Used** tab and `scan --used` read past Claude Code and Codex sessions of the project you scan, from the last 30 days. Claude Code keeps them in `~/.claude/projects`. Codex keeps them in `~/.codex/sessions` and `~/.codex/archived_sessions`. No session file is opened until you press **Read past sessions** or use `--used`. The tab is off again when you close or refresh the page, and a report saved from the page leaves it out. `--used --json` includes it.
 
-It uses only which tools ran, on what, when, and whether they were allowed and worked. Your messages, the replies and the results are in the same files, so they are in memory while a file is read, but they are not used, shown or kept. Codex keeps the sessions of all your projects together. TraceGuard opens the start of each recent one to see which project it belongs to, and goes no further unless it is this one.
+It uses only which tools ran, on what, when, and whether they were allowed and worked. Your messages, the replies and the results are in the same files, so they are in memory while a file is read, but they are not used, shown or kept. Codex keeps the sessions of all your projects together. TraceGuard uses the first line of each recent one to see which project it belongs to, and nothing after it unless it is this one.
 
 The report shows counts, dates and the names of well-known programs such as `git`, from a list built into TraceGuard. It never shows any other word from a command, or a path or address from a session. Nothing is saved or sent.
 

@@ -55,8 +55,8 @@ const SECRET_FILES = [
 
 export const isSecretFile = (path: string) => SECRET_FILES.some((r) => r.test(path.replaceAll('\\', '/')))
 
-/** Agents save past sessions as .jsonl, and Codex packs old ones as .jsonl.zst. No settings file ends like that. */
-const isSession = (path: string) => /\.(jsonl|zst)[. ]*$|~\d+\.jso$/i.test(path)
+/** Agents save past sessions as .jsonl. Codex packs old ones as .jsonl.zst, and adds more to the name while it moves one. No settings file has such a name, or is in these folders. */
+const isSession = (path: string) => /\.jsonl[^\\/]*$|\.zst[. ]*$|~\d+\.jso$|[\\/]\.codex[\\/](archived_)?sessions[\\/]|[\\/]\.claude[\\/]projects[\\/]/i.test(path)
 /** Windows can also name a file's content as file::$DATA, which would get past every check on the name. */
 const isStream = (path: string) => /:\$[a-z_]+$/i.test(path)
 

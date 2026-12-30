@@ -7,8 +7,8 @@ import type { ScanContext } from './context.ts'
 export type Use =
   /** `search` looks through everything below the path. `astray` means its pattern may lead elsewhere. */
   | { kind: 'read' | 'write'; path: string; search?: boolean; astray?: boolean }
-  /** Null when it may have run any command. */
-  | { kind: 'command'; tool: 'Bash' | 'PowerShell'; text: string | null }
+  /** The text is null when it may have run any command. `argv` is the program and its arguments, where the session has them. */
+  | { kind: 'command'; tool: 'Bash' | 'PowerShell'; text: string | null; argv?: string[] }
   | { kind: 'site'; domain: string }
   | { kind: 'search' }
   | { kind: 'mcp'; name: string }

@@ -1,12 +1,11 @@
 import * as path from 'node:path'
-import { ranUnder } from '../commands.ts'
 import { isInside, isWindows, normal, show, type ScanContext } from '../context.ts'
 import { grantId, type Action, type Change, type Confidence, type Decision, type Fix, type Grant, type Kind, type Source } from '../model.ts'
 import { HIDDEN, own, type Safe } from '../safe.ts'
 import type { Use } from '../sessions.ts'
 import { LAUNCHERS, pathGlob } from './claude-rules.ts'
 import { loadCodex, tomlKey, type Access, type PathEntry, type Profile } from './codex-load.ts'
-import { covers, startsWith, type PrefixRule } from './codex-rules.ts'
+import { covers, ranUnderRule, type PrefixRule } from './codex-rules.ts'
 import { readCodexSessions } from './codex-sessions.ts'
 import { secretPlaces } from './secrets.ts'
 import type { Adapter, AgentScan, ServerFact } from './types.ts'
@@ -328,19 +327,23 @@ export const codex: Adapter = {
         const server = files.servers.find((s) => g.target === s.name || g.target.startsWith(`${s.name}: `))
         // Its name is hidden, so it could be any of them.
         if (!server?.key) return 'maybe'
-        return g.target === server.name ? use.name.startsWith(`mcp__${server.key}__`) : use.name === `mcp__${server.key}__${g.target.slice(server.name.length + 2)}`
+        if (!use.name.startsWith(`mcp__${server.key}__`)) return false
+        if (g.target === server.name) return true
+        const tool = g.target.slice(server.name.length + 2)
+        return use.name === `mcp__${server.key}__${tool}` || (!/^[\w-]+$/.test(tool) && 'maybe')
       }
       if (use.kind !== 'read' && use.kind !== 'write') return false
       if (g.kind === 'secret') return use.kind === 'read' && secretAt(use.path)?.target === g.target
       if (use.kind !== g.action || (use.kind === 'read' && secretAt(use.path))) return false
       if (g.target === 'Project files') return isInside(ctx, use.path, ctx.project)
-      if (g.target === 'Files outside the project') return !isInside(ctx, use.path, ctx.project) && !roots.some((r) => isInside(ctx, use.path, r))
+      // Extra folders have a row of their own, but only for changes.
+      if (g.target === 'Files outside the project') return !isInside(ctx, use.path, ctx.project) && !(use.kind === 'write' && roots.some((r) => isInside(ctx, use.path, r)))
       // A folder or a pattern from your settings. Its text may be shortened here, so this only rules it out when nothing could match.
       return 'maybe'
     }
     function ranRule(g: Grant, use: Use & { kind: 'command' }): boolean | 'maybe' {
       const rules = files.rules.filter((r) => (r.pattern ? `${r.text} *` : `(hidden command: ${r.source.file}, line ${r.source.line})`) === g.target)
-      const answers = rules.flatMap((r) => (!r.pattern || use.text === null ? ['maybe' as const] : r.pattern[0]!.map((word) => ranUnder(word, use.text!, use.tool, (_, line) => startsWith(r.pattern!, line)))))
+      const answers = rules.map((r) => ranUnderRule(r, use))
       return answers.includes(true) || (answers.includes('maybe') && 'maybe')
     }
 
@@ -362,6 +365,18 @@ export const codex: Adapter = {
     }
     const dropRules = (rules: PrefixRule[]): Change[] => swap(rules, null)
 
+    /** Do other rules allow any of this? Each choice of words counts, because separate rules can cover them. */
+    function stillAllowed(pattern: string[][], others: PrefixRule[]): boolean {
+      const small = (p: string[][]) => p.map((step) => step.map((w) => w.toLowerCase()))
+      let choices: string[][][] = [[]]
+      for (const step of small(pattern)) {
+        choices = choices.flatMap((c) => step.map((w) => [...c, [w]]))
+        // Too many to check, so don't offer it.
+        if (choices.length > 256) return true
+      }
+      return choices.every((c) => others.some((r) => r.pattern === null || covers({ ...r, pattern: small(r.pattern) }, c)))
+    }
+
     /** Takes one unused thing away. Null when no single setting gives it. */
     function remove(id: string): Fix | null {
       const g = grants.find((x) => x.id === id)!
@@ -369,7 +384,7 @@ export const codex: Adapter = {
       if (g.kind === 'command' && g.target !== 'Any shell command') {
         const same = files.rules.filter((r) => r.decision === 'allow' && r.pattern && `${r.text} *` === g.target)
         // Without a sandbox, or with a wider rule, it would still run without asking.
-        if (!same.length || free || strict || box.kind !== 'box' || !mine(same.map((r) => r.source)) || files.rules.some((r) => r.decision === 'allow' && !same.includes(r) && covers(r, same[0]!.pattern!))) return null
+        if (!same.length || free || strict || box.kind !== 'box' || !mine(same.map((r) => r.source)) || stillAllowed(same[0]!.pattern!, files.rules.filter((r) => r.decision === 'allow' && !same.includes(r)))) return null
         const { decision } = escalate([])
         return fix("Take it out if you don't need it", `Codex will run this inside the sandbox${decision === 'ask' ? ', and ask if it needs more' : decision === 'deny' ? ', and refuse if it needs more' : ''}.`, dropRules(same))
       }
@@ -382,8 +397,8 @@ export const codex: Adapter = {
         const server = files.servers.find((s) => s.name === g.target && s.mode?.value === 'approve')
         const tools = files.servers.flatMap((s) => s.tools.map((t) => ({ name: `${s.name}: ${t.name}`, mode: t.mode })))
         const mode = server ? server.mode! : tools.find((t) => t.name === g.target && t.mode.value === 'approve')?.mode
-        // One of its tools could be approved on its own.
-        if (!mode || !mine([mode.source]) || (server && server.tools.some((t) => t.mode.value === 'approve')) || escalate([], 'mcp_elicitations').decision !== 'ask' || !mode.source.says.endsWith('"approve"')) return null
+        // A tool with a setting of its own doesn't follow the server's.
+        if (!mode || !mine([mode.source]) || (server && server.tools.length > 0) || escalate([], 'mcp_elicitations').decision !== 'ask' || !mode.source.says.endsWith('"approve"')) return null
         return fix("Make it ask if you don't need it often", 'Codex will ask before it uses this.', swap([mode], `${mode.source.says.slice(0, -'"approve"'.length)}"prompt"`))
       }
       return null

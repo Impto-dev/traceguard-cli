@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { constants, zstdCompressSync } from 'node:zlib'
@@ -8,7 +8,7 @@ import { main } from '../src/main.ts'
 import { isWhole, Reader } from '../src/reader.ts'
 import { scan, scanUsed } from '../src/scan.ts'
 import { applyFix, looser } from './apply.ts'
-import { bash, change, codexLines, command, mcp, packed, saveCodex, search, type Item, type Shape } from './codex-sessions.ts'
+import { bash, change, codexLines, command, mcp, packed, renumber, saveCodex, search, type Item, type Shape } from './codex-sessions.ts'
 import { guardedFs } from './helpers.ts'
 import { HOME, PROJECT, machine, samples, type Machine } from './samples.ts'
 import { daysAgo } from './sessions.ts'
@@ -51,7 +51,7 @@ test('sessions are found when archived or packed, and only this project\'s count
   const m = codex()
   const p = m.context.project
   save(m, 'a', lines(p, [search]), 'archived_sessions')
-  save(m, 'b', packed(lines(p, [mcp('notes', 'add')]) + `${JSON.stringify({ timestamp: daysAgo(1, NOW), type: 'world_state', payload: { text: 'é漢'.repeat(900_000) } })}\n` + lines(p, [command('git push')]).split('\n').filter((l) => /CommandExecution/.test(l)).map((l) => l.replace(/"thread_id":"[^"]*",/, '')).join('\n')))
+  save(m, 'b', packed(renumber(lines(p, [mcp('notes', 'add')]) + `${JSON.stringify({ timestamp: daysAgo(1, NOW), type: 'world_state', payload: { text: 'é漢'.repeat(900_000) } })}\n` + lines(p, [command('git push')]).split('\n').filter((l) => /CommandExecution/.test(l)).map((l) => l.replace(/"thread_id":"[^"]*",/, '')).join('\n'))))
   save(m, 'c', lines(`${p.slice(0, -4)}.app`, [mcp('other', 'add')]))
   save(m, 'old', lines(p, [mcp('other', 'add')], { days: 40 }))
   save(m, 'older', 'broken', undefined, new Date(daysAgo(40, NOW)))
@@ -88,8 +88,9 @@ test('a helper counts with the session that started it, and copied history count
   save(m, 'helper', lines(p, [mcp('notes', 'add')], { meta: { id: 'help', session_id: 'main', parent_thread_id: 'main' }, thread: 'help' }))
   // A fork starts with a copy of the lines before it.
   const [, ...copied] = main.trim().split('\n')
-  const [first, ...own] = lines(p, [mcp('other', 'add')], { meta: { id: 'fork', session_id: 'fork', forked_from_id: 'main', forked_from_ordinal_exclusive: 50 }, thread: 'fork' }).trim().split('\n')
-  save(m, 'fork', `${[first, ...copied, ...own.map((l) => l.replace(/"ordinal":(\d+)/, (_, n) => `"ordinal":${Number(n) + 50}`))].join('\n')}\n`)
+  const start = copied.length + 1
+  const [first, ...own] = lines(p, [mcp('other', 'add')], { meta: { id: 'fork', session_id: 'fork', forked_from_id: 'main', forked_from_ordinal_exclusive: start }, thread: 'fork' }).trim().split('\n')
+  save(m, 'fork', renumber([first, ...copied, ...own].join('\n')))
   const used = usedOf(m)
   assert.deepEqual([used.sessions, used.unknown], [2, 0])
   assert.equal(used.rows.find((r) => r.grant === `codex:${SEARCH}`)!.times, 1)
@@ -110,7 +111,7 @@ test('refused, failed and cut off', () => {
   for (const shape of [{ says: 'Script terminated' }, { says: 'aborted by user' }, { says: 'Script running with cell ID 7' }, { cut: true }]) assert.equal(answer(after([search], shape), PUSH), 'unknown', JSON.stringify(shape))
   const m = codex()
   const text = lines(m.context.project, [search])
-  save(m, 'a', text.split('\n').filter((l) => !l.includes('custom_tool_call_output')).join('\n'))
+  save(m, 'a', renumber(text.split('\n').filter((l) => !l.includes('custom_tool_call_output')).join('\n')))
   assert.equal(answer(m, PUSH), 'unknown')
 })
 
@@ -120,9 +121,9 @@ test('a script that takes a while is fine once it ends', () => {
   const line = (payload: object) => `${JSON.stringify({ timestamp: at, type: 'response_item', payload })}\n`
   const wait = (n: number, says: string) => line({ type: 'function_call', name: 'wait', call_id: `w${n}`, arguments: '{"cell_id":"7"}' }) + line({ type: 'function_call_output', call_id: `w${n}`, output: says })
   const start = lines(m.context.project, [search], { says: 'Script running with cell ID 7' })
-  save(m, 'a', start + wait(1, 'Script running with cell ID 7\nWall time') + wait(2, 'Script completed\nWall time'))
+  save(m, 'a', renumber(start + wait(1, 'Script running with cell ID 7\nWall time') + wait(2, 'Script completed\nWall time')))
   assert.equal(answer(m, PUSH), 'not-seen')
-  save(m, 'a', start + wait(1, 'Script running with cell ID 7\nWall time') + wait(2, 'Script terminated\nWall time'))
+  save(m, 'a', renumber(start + wait(1, 'Script running with cell ID 7\nWall time') + wait(2, 'Script terminated\nWall time')))
   assert.equal(answer(m, PUSH), 'unknown')
 })
 
@@ -137,6 +138,11 @@ test('anything it does not understand in Codex is never "not seen"', () => {
     'edit without paths': lines(p, [{ type: 'FileChange', status: 'completed' }]),
     'edit of a strange path': lines(p, [change('zebra/relative')]),
     'broken line': `${good}{"a":\n`,
+    'empty file': '',
+    'a line taken out': good.split('\n').filter((l) => !l.includes('web.search')).join('\n'),
+    'lines without numbers': good.replaceAll(/"ordinal":\d+,/g, ''),
+    'start in another file': lines(p, [search], { meta: { history_base: { thread_id: 'x', end_ordinal_exclusive: 3 } } }),
+    'copy without its own part': lines(p, [search], { meta: { forked_from_ordinal_exclusive: 500 } }),
     'broken first line': `{\n${good}`,
     'other first line': good.split('\n').slice(1).join('\n'),
     'no folder': lines(p, [search], { meta: { cwd: undefined } }),
@@ -169,9 +175,9 @@ test('anything it does not understand in Codex is never "not seen"', () => {
 
 test('commands are compared with Codex\'s rules', () => {
   const push = (item: Item) => answer(after([item]), PUSH)
-  for (const item of [command('git push'), bash('git push -f "origin"'), bash('ls && git push'), command('ls; git push')]) assert.equal(push(item), 'used', JSON.stringify(item.command))
-  for (const item of [command('git status'), bash('git pushy'), bash('echo hi'), bash('git -C x push')]) assert.equal(push(item), 'not-seen', JSON.stringify(item.command))
-  for (const item of [bash('"git" push'), bash('$(git push)'), bash('false || git push'), bash('bash -c "git push"'), command('ls; if ($x) { git push }')]) assert.equal(push(item), 'unknown', JSON.stringify(item.command))
+  for (const item of [command('git push'), bash('git push -f "origin"'), bash('git "push"'), bash('ls && git push'), command('ls; git push'), bash('git push > result.txt')]) assert.equal(push(item), 'used', JSON.stringify(item.command))
+  for (const item of [command('git status'), bash('git pull'), bash('echo hi'), bash('push')]) assert.equal(push(item), 'not-seen', JSON.stringify(item.command))
+  for (const item of [bash('git pushy'), bash('git -C x push'), bash('$(git push)'), bash('git $what'), bash('$what push'), bash('$what now'), command('GIT PUSH'), command('C:\\bin\\git.exe push'), bash('false || git push'), bash('bash -c "git push"'), command('ls; if ($x) { git push }')]) assert.equal(push(item), 'unknown', JSON.stringify(item.command))
 })
 
 test('edits and pictures go to the right rows', () => {
@@ -280,4 +286,98 @@ test('hostile Codex sessions end quickly', () => {
   // A small file that unpacks to more than it is worth.
   const bomb = read((p) => packed(lines(p, [search]) + '\n'.repeat(300 * 1024 * 1024)))
   assert.ok(bomb.blind && bomb.took < 10_000, `${bomb.took}`)
+})
+
+test('a rule is matched the way Codex matches it', () => {
+  const at = (rule: string, target: string, item: Item) => answer(after([item], {}, codex(CONFIG, `prefix_rule(${rule}, decision="allow")\n`)), `command:run:${target} *`)
+  // A line that is too complicated is compared as the shell and its options.
+  assert.equal(at('pattern=["/bin/bash", "-lc", "git push > result.txt"]', '/bin/bash -lc git push > result.txt', bash('git push > result.txt')), 'used')
+  assert.equal(at('pattern=["powershell.exe", "-Command", "git push $remote"]', 'powershell.exe -Command git push $remote', command('git push $remote', { command: ['powershell.exe', '-Command', 'git push $remote'] })), 'used')
+  assert.equal(at('pattern=["Git", "Push"], canonical_matching=True', 'Git Push', bash('git push')), 'used')
+  assert.equal(at('pattern=["Git", "Push"]', 'Git Push', bash('git push')), 'unknown')
+  assert.equal(at('pattern=["git", "commit", "-m", "two words"]', 'git commit -m two words', bash('git commit -m "two words"')), 'used')
+  assert.equal(at('pattern=["git", ["push", "pull"]]', 'git (push|pull)', bash('git pull')), 'used')
+})
+
+test('a command that still runs, or left no record, is never "not seen"', () => {
+  const line = (payload: object, type = 'response_item') => `${JSON.stringify({ timestamp: daysAgo(1, NOW), type, payload })}\n`
+  const direct = (name: string, id = 'd1', more = {}) => line({ type: 'function_call', name, call_id: id, arguments: '{}', ...more }) + line({ type: 'function_call_output', call_id: id, output: 'Process running with session ID 42' })
+  const script = (input: string) => line({ type: 'custom_tool_call', name: 'exec', call_id: 's1', input }) + line({ type: 'custom_tool_call_output', call_id: 's1', output: 'Script completed\nWall time' })
+  const turn = (inside: string) => (p: string) => renumber(lines(p, [search]) + line({ type: 'task_started', turn_id: 't2' }, 'event_msg') + inside + line({ type: 'task_complete', turn_id: 't2' }, 'event_msg'))
+  const item = (id: string) => line({ type: 'item_completed', turn_id: 't2', item: { id, ...command('ls') } }, 'event_msg')
+  const push = (text: (p: string) => string) => {
+    const m = codex()
+    save(m, 'a', text(m.context.project))
+    // Only commands are in doubt, so the rest keeps its answer.
+    assert.equal(answer(m, NOTES), 'not-seen')
+    return answer(m, PUSH)
+  }
+  for (const inside of [direct('exec_command'), direct('shell'), direct('zebra'), script('await tools.exec_command({})'), script('await tools.exec_command({}); await tools.exec_command({})') + item('i1'), script('for (const c of all) await tools.exec_command({ c })') + item('i1'), script('const run = (c) => tools.exec_command({ c }); await run(1)') + item('i1'), script('await tools.write_stdin({ chars: "git push" })'), direct('write_stdin')]) assert.equal(push(turn(inside)), 'unknown', inside)
+  for (const inside of [direct('exec_command') + item('d1'), direct('update_plan'), direct('spawn_agent', 'd1', { namespace: 'collaboration' }), script('await tools.exec_command({})') + item('i1'), script('await tools.write_stdin({ session_id: 1, chars: "" })'), script('text(1)')]) assert.equal(push(turn(inside)), 'not-seen', inside)
+})
+
+test('two sessions can use the same id for different things', () => {
+  const m = codex()
+  save(m, 'a', lines(m.context.project, [{ ...command('git push'), id: 'same' }]))
+  save(m, 'b', lines(m.context.project, [{ ...command('npm publish'), id: 'same' }]))
+  assert.deepEqual([answer(m, PUSH), answer(m, PUBLISH)], ['used', 'used'])
+})
+
+test('pictures and refused edits can still touch files', () => {
+  const m = codex()
+  const p = m.context.project
+  save(m, 'a', lines(p, [{ type: 'Extension', kind: 'image_gen.generation', status: 'completed', result: 'zebra', inputImages: [{ path: join(p, 'a.png'), sha256: 'zebra' }], savedPath: join(p, 'b.png') }]))
+  assert.deepEqual([answer(m, 'file:read:Project files'), answer(m, 'file:write:Project files'), answer(m, PUSH)], ['unknown', 'unknown', 'not-seen'])
+  const n = codex()
+  save(n, 'a', lines(n.context.project, [change(join(n.context.project, 'a.ts'), { status: 'declined' })]))
+  assert.equal(answer(n, 'file:write:Project files'), 'unknown')
+})
+
+test('reading in an extra folder counts as reading outside the project', () => {
+  const m = codex()
+  const extra = join(m.context.home, 'extra')
+  const config = join(m.context.home, '.codex', 'config.toml')
+  writeFileSync(config, readFileSync(config, 'utf8') + `\n[sandbox_workspace_write]\nwritable_roots = ['${extra}']\n`)
+  save(m, 'a', lines(m.context.project, [{ type: 'ImageView', path: join(extra, 'a.png') }]))
+  assert.equal(answer(m, 'file:read:Files outside the project'), 'used')
+  save(m, 'a', lines(m.context.project, [change(join(extra, 'a.png'))]))
+  assert.equal(answer(m, 'file:read:Files outside the project'), 'not-seen')
+})
+
+test('no fix when other settings would keep it allowed', () => {
+  const fix = (m: Machine, grant: string) => usedOf(m).rows.find((r) => r.grant === `codex:${grant}`)!.fix
+  const allow = (...patterns: string[]) => codex(CONFIG, patterns.map((p) => `prefix_rule(pattern=${p}, decision="allow")\n`).join(''))
+  const both = 'command:run:git (push|pull) *'
+  assert.equal(fix(after([command('ls')], {}, allow('["git", ["push", "pull"]]', '["git", "push"]', '["git", "pull"]')), both), null)
+  assert.ok(fix(after([command('ls')], {}, allow('["git", ["push", "pull"]]', '["git", "push"]')), both))
+  const own = after([command('ls')], {}, codex(`${CONFIG}[mcp_servers.other.tools.add]\napproval_mode = "writes"\n`))
+  assert.equal(fix(own, 'mcp:use:other'), null)
+})
+
+test('a tool with a hidden name is never "not seen" once its server was used', () => {
+  const secret = 'ghp_9k3l5m1n7p2q8r4s6t0u1v3w'
+  const m = codex(`${CONFIG}[mcp_servers.other.tools.${secret}]\napproval_mode = "approve"\n`)
+  save(m, 'a', lines(m.context.project, [mcp('other', secret)]))
+  const { rows } = usedOf(m)
+  assert.ok(rows.some((r) => /hidden/.test(r.grant)))
+  assert.ok(rows.filter((r) => /other/.test(r.grant)).every((r) => r.answer !== 'not-seen' && r.fix === null))
+})
+
+test('a folder of sessions that leads elsewhere is not read', () => {
+  const m = codex()
+  const other = join(m.context.home, '.codex', 'other')
+  saveCodex(m.context.home, 'a', lines(m.context.project, [command('git push')]), RECENT, 'other/2030')
+  symlinkSync(other, join(m.context.home, '.codex', 'sessions'), 'junction')
+  const used = usedOf(m)
+  assert.deepEqual([used.sessions, used.unreadable], [0, 1])
+})
+
+test('a settings file cannot lead to a session under any of its names', () => {
+  const m = codex()
+  const real = guardedFs(m.root)
+  for (const name of ['rollout-a.jsonl', '.rollout-a.jsonl.paginated.tmp', 'rollout-a.jsonl.zst', 'rollout-a.jsonl.zst.tmp', 'plain.toml']) {
+    const file = join(m.context.home, '.codex', 'sessions', '2030', name)
+    m.context.reader = new Reader({ ...real, realpathSync: (p) => (p.endsWith('config.toml') ? file : real.realpathSync(p)), readFileSync: (p) => (p === file ? assert.fail('it was opened') : real.readFileSync(p)) })
+    assert.match(JSON.stringify(scan(m.context, NOW).problems), /past session/, name)
+  }
 })

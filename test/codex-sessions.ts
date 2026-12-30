@@ -39,13 +39,16 @@ export function codexLines(cwd: string, items: Item[], { meta = {}, days = 1, no
   ]
   for (const item of items) {
     const call = `call-${next++}`
-    out.push(line('response_item', { type: 'custom_tool_call', call_id: call, name: 'exec', input: 'zebra()' }))
+    out.push(line('response_item', { type: 'custom_tool_call', call_id: call, name: 'exec', input: item.type === 'CommandExecution' ? 'await tools.exec_command({ cmd: "zebra" })' : 'zebra()' }))
     out.push(line('event_msg', { type: 'item_completed', thread_id: thread ?? id, turn_id: `${id}-turn`, item: { id: `item-${next++}`, ...item } }))
     out.push(line('response_item', { type: 'custom_tool_call_output', call_id: call, output: [{ type: 'input_text', text: `${says}\nWall time 0.1 seconds\nOutput:\n` }, { type: 'input_text', text: 'zebra' }] }))
   }
   if (!cut) out.push(line('event_msg', { type: 'task_complete', turn_id: `${id}-turn` }))
   return `${out.join('\n')}\n`
 }
+
+/** Numbers the lines again, after a test added or moved some. */
+export const renumber = (text: string) => text.split('\n').filter(Boolean).map((l, i) => `${JSON.stringify({ ...JSON.parse(l), ordinal: i })}\n`).join('')
 
 export const DAY = 'sessions/2030/03/30'
 export function saveCodex(home: string, name: string, text: string | Buffer, changed = new Date(), folder = DAY): string {
