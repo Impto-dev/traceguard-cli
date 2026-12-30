@@ -116,6 +116,18 @@ export function programsIn(line: string, shell: Shell = 'Bash'): Programs | null
   return out
 }
 
+/** Well-known programs that a line seems to start, for a line that can't be shown. The names come from the list above. */
+export function knownIn(line: string): Safe[] {
+  const out = new Set<Safe>()
+  // A rough look is enough, because this is only a hint.
+  for (const part of line.slice(0, MOST_TEXT).split(/[;|&\n(){}]+/)) {
+    const name = known.get(firstWord(part.trim()).toLowerCase())
+    if (name !== undefined) out.add(own(name))
+    if (out.size === 4) break
+  }
+  return [...out]
+}
+
 /** The same command without quotes, redirects and extra spaces. */
 const simpler = (text: string) => text.replace(/["'\\`^]/g, '').replace(/(\d|&)?[<>]+&?\s*\S*/g, ' ').replace(/\s+/g, ' ').trim()
 

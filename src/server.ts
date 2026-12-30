@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import type { App } from './app.ts'
-import type { Report } from './model.ts'
+import type { Report, Timeline } from './model.ts'
 
 export const TOKEN_HEADER = 'x-traceguard-token'
 
@@ -22,6 +22,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   '/words.js': ['words.js', 'text/javascript; charset=utf-8'],
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
   '/used.js': ['used.js', 'text/javascript; charset=utf-8'],
+  '/timeline.js': ['timeline.js', 'text/javascript; charset=utf-8'],
   '/start.js': ['start.js', 'text/javascript; charset=utf-8'],
   '/view.js': ['view.js', 'text/javascript; charset=utf-8'],
   '/fonts/public-sans-latin-400-normal.woff2': ['fonts/public-sans-latin-400-normal.woff2', 'font/woff2'],
@@ -52,7 +53,7 @@ export interface Dashboard {
 }
 
 /** The command line version has one report. The double-click version picks projects on the page. */
-export type Serving = { report: Report; rescan: () => Report; used: () => Report; app?: undefined } | { app: App }
+export type Serving = { report: Report; rescan: () => Report; used: () => Report; timeline: () => Timeline; app?: undefined } | { app: App }
 
 /** Reads a page file. The packaged version keeps them inside itself. */
 export type Asset = (name: string) => Buffer
@@ -138,6 +139,7 @@ export async function startServer(serving: Serving, asset: Asset = fromDisk): Pr
       current = report
       return json(200, answer)
     }
+    if (path === '/api/timeline' && req.method === 'POST') return json(200, serving.timeline())
     json(404, { error: 'Not found.' })
   }
 

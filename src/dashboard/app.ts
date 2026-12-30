@@ -1,9 +1,10 @@
-import type { AgentId, Finding, Fix, Report, Source, Used } from '../model.ts'
+import type { AgentId, Finding, Fix, Report, Source, Timeline, Used } from '../model.ts'
 import { drawAccess } from './access.ts'
 import { drawChanged, forget } from './changed.ts'
 import { el, get, type Child } from './dom.ts'
 import { drawStart, header, type Listed, type Pick } from './start.ts'
 import { GUESS, joinWords, place } from '../words.ts'
+import { drawTimeline } from './timeline.ts'
 import { drawUsed } from './used.ts'
 import { byPlace, copyText, reportView } from './view.ts'
 
@@ -27,7 +28,17 @@ let reads = 0
 let report: Report | null = null
 /** What past sessions used. Kept apart from the report, so saving a report never includes it. */
 let used: Used[] | null = null
-const TABS = ['report', 'access', 'changed', 'used'] as const
+/** The steps of past sessions, kept apart for the same reason. */
+let timeline: Timeline | null = null
+let session = 0
+/** Everything from past sessions goes, whatever happens next. */
+function forgetSessions() {
+  reads++
+  used = null
+  timeline = null
+  session = 0
+}
+const TABS = ['report', 'access', 'changed', 'used', 'timeline'] as const
 let tab: (typeof TABS)[number] = 'report'
 let chosen = 0
 let stopped = false
@@ -114,7 +125,7 @@ async function open(what: Pick): Promise<string | null> {
     const opened = (await answer.json()) as { id: string; report: Report }
     if (mine !== visit) return null
     // One step in the browser's history, so its Back button returns to the list.
-    if (history.state?.project !== opened.id) used = null
+    if (history.state?.project !== opened.id) forgetSessions()
     if (history.state?.project !== opened.id) history.pushState({ project: opened.id }, '')
     sessionStorage.setItem(PROJECT, opened.id)
     report = opened.report
@@ -174,7 +185,7 @@ function keepOpen() {
 async function start(move: boolean) {
   const mine = ++visit
   report = null
-  used = null
+  forgetSessions()
   forget()
   sessionStorage.removeItem(PROJECT)
   document.title = 'TraceGuard'
@@ -235,6 +246,41 @@ function stopUsed() {
   reads++
   used = null
   ;(get('rescan') as HTMLButtonElement).disabled = stopped
+  draw()
+  focusTop()
+  say('Stopped reading sessions.')
+}
+
+/** Reads the steps of past sessions, after someone pressed the button. */
+async function readTimeline() {
+  const mine = ++visit
+  const run = ++reads
+  const late = () => stopped || mine !== visit || run !== reads
+  const button = document.getElementById('read-timeline') as HTMLButtonElement | null
+  if (button) button.disabled = true
+  say('Reading past sessions.')
+  try {
+    const answer = await call('/api/timeline', 'POST', inApp ? JSON.stringify({ id: sessionStorage.getItem(PROJECT) ?? '' }) : undefined)
+    if (late()) return
+    if (answer.status === 401) return stop(WORDS.old)
+    if (!answer.ok) return notice(answer.status === 400 ? ((await answer.json()) as { error: string }).error : WORDS.failed)
+    const found = (await answer.json()) as Timeline
+    if (late()) return
+    timeline = found
+    session = 0
+    notice(null)
+    draw()
+    if (tab === 'timeline') focusTop()
+    say('Finished reading past sessions.')
+  } catch {
+    stop()
+  } finally {
+    if (run === reads && button) button.disabled = stopped
+  }
+}
+function stopTimeline() {
+  reads++
+  timeline = null
   draw()
   focusTop()
   say('Stopped reading sessions.')
@@ -351,7 +397,7 @@ function draw() {
     else get(`tab-${name}`).removeAttribute('aria-current')
   }
   const access = tab === 'access' && report.agents.some((a) => a.found)
-  const shown = tab === 'used' ? drawUsed(report, { used, read: () => readUsed(true), stop: stopUsed, changes, copyButton }) : tab === 'changed' ? drawChanged(report, draw, say) : access ? drawAccess(report, sourceList, say) : drawReport(report)
+  const shown = tab === 'used' ? drawUsed(report, { used, read: () => readUsed(true), stop: stopUsed, changes, copyButton }) : tab === 'timeline' ? drawTimeline(report, { timeline, chosen: session, read: readTimeline, stop: stopTimeline, choose: (i) => ((session = i), draw(), focusTop()) }) : tab === 'changed' ? drawChanged(report, draw, say) : access ? drawAccess(report, sourceList, say) : drawReport(report)
   get('main').replaceChildren(...shown.filter((c): c is Node => c instanceof Node))
 }
 
@@ -371,7 +417,7 @@ if (inApp) {
     const id: unknown = history.state?.project
     if (typeof id !== 'string') return start(true)
     report = null
-    used = null
+    forgetSessions()
     await reopen(id)
   })
 }
@@ -383,7 +429,7 @@ get('quit').addEventListener('click', async () => {
   }
   stopped = true
   report = null
-  used = null
+  forgetSessions()
   notice(null)
   header({ report: false })
   get('quit').hidden = true

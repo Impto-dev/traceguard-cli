@@ -2,12 +2,12 @@
 import { homedir } from 'node:os'
 import { openBrowser } from './browser.ts'
 import { crashText, main } from './main.ts'
-import type { Report } from './model.ts'
+import type { Report, Timeline } from './model.ts'
 import { startServer } from './server.ts'
 import { systemFolders } from './system.ts'
 
-async function showDashboard(report: Report, rescan: () => Report, used: () => Report): Promise<void> {
-  const server = await startServer({ report, rescan, used })
+async function showDashboard(report: Report, rescan: () => Report, used: () => Report, timeline: () => Timeline): Promise<void> {
+  const server = await startServer({ report, rescan, used, timeline })
   process.stdout.write(`\nDashboard: ${server.url}\nPress Ctrl+C to stop.\n`)
   openBrowser(server.url, process.platform, process.env)
   await new Promise<void>((resolve) => {

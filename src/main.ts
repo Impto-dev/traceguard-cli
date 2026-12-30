@@ -3,9 +3,9 @@ import { parseArgs } from 'node:util'
 import { compareText, readSaved } from './changes-text.ts'
 import { compare } from './changes.ts'
 import type { ScanContext } from './context.ts'
-import type { Report } from './model.ts'
+import type { Report, Timeline } from './model.ts'
 import { Reader } from './reader.ts'
-import { scan, scanUsed } from './scan.ts'
+import { scan, scanTimeline, scanUsed } from './scan.ts'
 import { textReport } from './terminal.ts'
 import { usedText } from './used-text.ts'
 import { VERSION } from './version.ts'
@@ -23,7 +23,7 @@ export interface World {
   out(text: string): void
   err(text: string): void
   /** Shows the dashboard and resolves when it stops. */
-  dashboard(report: Report, rescan: () => Report, used: () => Report): Promise<void>
+  dashboard(report: Report, rescan: () => Report, used: () => Report, timeline: () => Timeline): Promise<void>
 }
 
 const HELP = `traceguard-cli ${VERSION}
@@ -99,7 +99,7 @@ export async function main(world: World): Promise<number> {
   }
   world.out(textReport(report, look))
   if (values.used) return world.out(`\n${usedText(report, look)}`), 0
-  if (world.terminal && !values['no-open']) await world.dashboard(report, run, () => scanUsed(context))
+  if (world.terminal && !values['no-open']) await world.dashboard(report, run, () => scanUsed(context), () => scanTimeline(context))
   return 0
 }
 

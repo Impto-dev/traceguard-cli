@@ -2,7 +2,7 @@
 import * as path from 'node:path'
 import { isInside, normal, type ScanContext } from '../context.ts'
 import type { Line } from '../reader.ts'
-import { AN_HOUR, ENTRY, isObject, LONGEST_PATH, MOST_BROKEN, MOST_HELD, MOST_TIME, parseLine, text, type Json, type SessionCount, type Use } from '../sessions.ts'
+import { AN_HOUR, ENTRY, isObject, LONGEST_PATH, MOST_BROKEN, MOST_HELD, MOST_TIME, parseLine, text, type Json, type OnRefused, type OnUse, type SessionCount, type Use } from '../sessions.ts'
 
 interface Call {
   uses: Use[]
@@ -17,7 +17,7 @@ const MOST_FILES = 1000
 /** Claude Code names a project's folder after its path, with a dash for everything but letters and numbers. */
 export const sessionFolder = (project: string) => project.replace(/[^A-Za-z0-9]/g, '-')
 
-export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void, mostTime = MOST_TIME): SessionCount {
+export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onUse: OnUse, mostTime = MOST_TIME, onRefused?: OnRefused): SessionCount {
   const count = { sessions: 0, unreadable: 0, unknown: 0, blind: false }
   const unreadable = () => (count.unreadable++, (count.blind = true), false)
   const strange = () => (count.unknown++, (count.blind = true))
@@ -33,12 +33,12 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
       continue
     }
     for (const file of list(folder).filter((f) => f.endsWith('.jsonl'))) {
-      const main = readFile(path.join(folder, file), folder)
+      const main = readFile(path.join(folder, file), folder, file)
       // Helper agents keep their own files.
       const helpers = path.join(folder, file.slice(0, -'.jsonl'.length), 'subagents')
       const linked = ctx.reader.exists(helpers) !== false && !staysIn(helpers, folder)
       if (linked) unreadable()
-      const results = (linked ? [] : list(helpers)).filter((f) => f.endsWith('.jsonl')).map((f) => readFile(path.join(helpers, f), folder))
+      const results = (linked ? [] : list(helpers)).filter((f) => f.endsWith('.jsonl')).map((f) => readFile(path.join(helpers, f), folder, file))
       if ([main, ...results].includes(true)) count.sessions++
     }
   }
@@ -57,7 +57,7 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
   }
 
   /** True when the file has something from this project in the period. */
-  function readFile(file: string, folder: string): boolean {
+  function readFile(file: string, folder: string, session: string): boolean {
     if (!staysIn(file, folder)) return unreadable()
     const changed = ctx.reader.changed(file)
     if (changed !== null && changed < since.getTime()) return false
@@ -87,7 +87,7 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
     const report = ({ uses, at, doubt }: Call, sure: boolean) => {
       for (const use of uses) {
         if (stop()) return
-        onUse(use, at, sure && !doubt)
+        onUse(use, at, sure && !doubt, session)
       }
     }
     // The file is opened once, so what is checked here is what gets counted.
@@ -163,7 +163,13 @@ export function readClaudeSessions(ctx: ScanContext, since: Date, now: Date, onU
           if (call.uses.length === 0) continue
           const given = value.permissionDecision
           const decision = isObject(given) ? given.decision : given === undefined || given === null ? null : given
-          if (decision === 'reject') continue
+          if (decision === 'reject') {
+            for (const use of call.uses) {
+              if (stop()) break
+              onRefused?.(use, call.at, session)
+            }
+            continue
+          }
           // A call that failed may never have started.
           const sure = !repeated.has(id) && (decision === 'accept' || decision === null) && (part.is_error === false || part.is_error === undefined || part.is_error === null)
           if (!sure) count.unknown++

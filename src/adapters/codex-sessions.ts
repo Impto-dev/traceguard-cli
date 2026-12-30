@@ -2,7 +2,7 @@
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isInside, isWindows, normal, type ScanContext } from '../context.ts'
-import { AN_HOUR, ENTRY, isObject, LONGEST_PATH, MOST_BROKEN, MOST_HELD, MOST_TIME, parseLine, text, type Json, type SessionCount, type Use } from '../sessions.ts'
+import { AN_HOUR, ENTRY, isObject, LONGEST_PATH, MOST_BROKEN, MOST_HELD, MOST_TIME, parseLine, text, type Json, type OnRefused, type OnUse, type SessionCount, type Use } from '../sessions.ts'
 
 /** Year, month and day. */
 const DEEPEST = 3
@@ -47,7 +47,7 @@ function commandsIn(script: string): number | null {
 
 type Answer = { uses: Use[]; sure: boolean } | 'refused' | 'unclear'
 
-export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void, mostTime = MOST_TIME): SessionCount {
+export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUse: OnUse, mostTime = MOST_TIME, onRefused?: OnRefused): SessionCount {
   const count = { sessions: 0, unreadable: 0, unknown: 0, blind: false }
   const unreadable = () => (count.unreadable++, (count.blind = true), false)
   const strange = () => (count.unknown++, (count.blind = true))
@@ -178,7 +178,7 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
         if (id) items.add(id), hold(id)
         // One with the id of a direct call says nothing about the scripts.
         if (item?.type === 'CommandExecution' && !(id && direct.has(id))) ran.set(turn ?? '', (ran.get(turn ?? '') ?? 0) + 1)
-        if (counts) note(body.item, at, thread)
+        if (counts) note(body.item, at, thread, session)
       }
       if (counts && !sessions.has(session)) sessions.add(session), hold(session)
     }
@@ -197,7 +197,7 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     }
     if (lost) {
       count.unknown++
-      for (const use of ANY_COMMAND) onUse(use, lost, false)
+      for (const use of ANY_COMMAND) onUse(use, lost, false, session)
     }
 
     /** Works out how many commands a call should leave behind. */
@@ -242,7 +242,7 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     }
   }
 
-  function note(item: unknown, at: Date, thread: string): void {
+  function note(item: unknown, at: Date, thread: string, session: string): void {
     if (!isObject(item)) return void strange()
     const id = text(item.id)
     if (id) {
@@ -253,11 +253,17 @@ export function readCodexSessions(ctx: ScanContext, since: Date, now: Date, onUs
     }
     const answer = answerOf(ctx, item)
     if (answer === 'unclear') return void strange()
-    if (answer === 'refused' || answer.uses.length === 0) return
+    if (answer === 'refused') {
+      // The same item, as if it had been allowed, says what it would have done.
+      const asked = onRefused && answerOf(ctx, { ...(item as Json), status: 'completed' })
+      if (typeof asked === 'object') for (const use of asked.uses) onRefused?.(use, at, session)
+      return
+    }
+    if (answer.uses.length === 0) return
     if (!answer.sure) count.unknown++
     for (const use of answer.uses) {
       if (stop()) return
-      onUse(use, at, answer.sure)
+      onUse(use, at, answer.sure, session)
     }
   }
 }

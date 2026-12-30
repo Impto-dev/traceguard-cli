@@ -5,8 +5,9 @@ import { secretPlaces } from './adapters/secrets.ts'
 import type { Adapter, AgentScan } from './adapters/types.ts'
 import { showFull, type ScanContext } from './context.ts'
 import { makeHeadline } from './headline.ts'
-import { SCHEMA_VERSION, type Finding, type Report } from './model.ts'
+import { SCHEMA_VERSION, type Finding, type Report, type Timeline } from './model.ts'
 import { findRisks } from './rules.ts'
+import { timelineOf } from './timeline.ts'
 import { addUsed } from './used.ts'
 import { VERSION } from './version.ts'
 
@@ -18,10 +19,15 @@ export function scan(ctx: ScanContext, now = new Date()): Report {
   return reportOf(ctx, ADAPTERS.map((a) => a.scan(ctx)), now)
 }
 
-/** The same report, plus what past sessions used. This is the only way session files are opened. */
+/** The same report, plus what past sessions used. Session files are only opened here and below. */
 export function scanUsed(ctx: ScanContext, now = new Date()): Report {
   const scans = ADAPTERS.map((a) => a.scan(ctx))
   return addUsed(ctx, reportOf(ctx, scans, now), scans, now)
+}
+
+/** What the agents did in each past session. */
+export function scanTimeline(ctx: ScanContext, now = new Date()): Timeline {
+  return timelineOf(ctx, ADAPTERS.map((a) => a.scan(ctx)), now)
 }
 
 function reportOf(ctx: ScanContext, scans: AgentScan[], now: Date): Report {

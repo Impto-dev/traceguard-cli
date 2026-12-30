@@ -33,6 +33,7 @@ Some risks can show up even with careful settings.
 - **All access** lists everything TraceGuard could work out, with one column for each agent. Red marks access that is part of a risk. Select any answer to see the settings behind it.
 - **What changed** compares this scan with a report you saved earlier. [How to use it](fix.md#check-that-it-worked)
 - **Used** compares what your agent can do with what it did in past Claude Code and Codex sessions. It stays off until you turn it on. [How to use it](#see-what-was-used)
+- **Timeline** shows what an agent did in each past session, with what stands out first. It has its own switch, and stays off until you turn it on. [How to use it](#see-what-happened-in-a-session)
 
 The report in your terminal has the same risks. It also lists every "Can't tell", grouped by reason.
 
@@ -53,6 +54,20 @@ This compares what Claude Code and Codex can do without asking with what they di
 | **Can't tell** | A command or a skill could have done this without naming it, it ran in the background, the call failed or has no clear answer, a search could have looked there, part of a session couldn't be read or understood, or there are no sessions. |
 
 **"Not seen" doesn't mean unused.** It leaves out sessions you started in another folder, even one inside the project, sessions that were deleted, and commands run by a skill you started yourself by typing its name. Codex often runs commands from code it wrote earlier, and then the session doesn't show them all. So its command rules often say "Can't tell", while web search and MCP servers get a clear answer. Sessions in Codex's older format always give "Can't tell". Both agents can also change how they save sessions, and TraceGuard can't notice every change. It counts what it can't understand, tells you, and then says "Can't tell" instead of "Not seen".
+
+## See what happened in a session
+
+Open the **Timeline** tab and press **Show past sessions**. It works for Claude Code and Codex, and shows the 20 newest sessions of this project from the last 30 days. It is only on the page, not in a terminal.
+
+| It stands out when the agent | What to know |
+|---|---|
+| Opened a secret file, also with a simple command such as `cat .env` | Red if it went online afterwards. That doesn't prove anything was sent. |
+| Changed a file outside the project | Only edits made with its own tools. A command can change files without naming them. |
+| Was refused something | By you, or by your settings. |
+
+Everything else is below, by kind. "Nothing stands out" doesn't mean nothing happened: some commands aren't named in the session, and the page says so when it knows.
+
+**This tab shows commands and file names.** Anything that looks like a secret is hidden, but a password in plain words can't be recognised. Look before you share a screenshot. [What it reads](privacy.md#past-sessions-only-if-you-ask)
 
 ## Use the JSON
 
