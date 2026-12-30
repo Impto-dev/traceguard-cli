@@ -284,7 +284,7 @@ const WRITES: Record<string, string> = { Edit: 'file_path', Write: 'file_path', 
 const NO_ACCESS = new Set([
   'Agent', 'AskUserQuestion', 'BashOutput', 'CronCreate', 'CronDelete', 'CronList', 'EndConversation', 'EnterPlanMode', 'EnterWorktree', 'ExitPlanMode', 'ExitWorktree', 'KillBash', 'KillShell',
   'ListAgents', 'ListConnectors', 'ListPlugins', 'ListSkills', 'MarkChapter', 'PushNotification', 'ReadNotifications', 'ReportFindings', 'ScheduleWakeup',
-  'SearchMcpRegistry', 'SearchPlugins', 'SearchSkills', 'SendMessage', 'StructuredOutput', 'SubagentHandback', 'SuggestConnectors', 'SuggestPluginInstall', 'SuggestSkills', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate', 'TodoRead', 'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'Workflow',
+  'SearchMcpRegistry', 'SearchPlugins', 'SearchSkills', 'SendMessage', 'StructuredOutput', 'SubagentHandback', 'SuggestConnectors', 'SuggestPluginInstall', 'SuggestSkills', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate', 'TodoRead', 'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'Workflow', 'propose_skills',
 ])
 
 /**
@@ -347,3 +347,9 @@ function useOf(name: string, input: Json, cwd: string): Use | undefined {
   }
   return name.startsWith('mcp__') ? { kind: 'mcp', name } : undefined
 }
+
+/** Every tool that usesOf understands. scripts/check-tools.mjs compares it with Claude Code's own list. */
+export const KNOWN_TOOLS: ReadonlySet<string> = new Set([
+  ...NO_ACCESS, ...UNCLEAR, ...Object.keys(READS), ...Object.keys(WRITES),
+  'Bash', 'ListMcpResourcesTool', 'PowerShell', 'ReadMcpResourceDirTool', 'ReadMcpResourceTool', 'WebFetch', 'WebSearch',
+])

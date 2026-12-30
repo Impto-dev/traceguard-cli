@@ -65,12 +65,13 @@ Each agent is one adapter in `src/adapters`.
 
 ## Make a release
 
-This is for maintainers. Nothing is public until step 4.
+This is for maintainers. Nothing is public until step 5.
 
-1. In a pull request, set the new version in `package.json`, `package-lock.json`, `src/version.ts`, `docs/pull-requests.md` and the bug form. Write what's new in `.github/release-notes.md`, then merge it.
-2. On GitHub, open **Actions > Release**, choose **Run workflow** and keep `main`. It runs every check, builds the files, sends the package to npm's waiting area and makes a draft release.
-3. Check the draft on the releases page.
-4. Approve the package under **Staged Packages** on npmjs.com, then publish the draft.
+1. Run `npm run check:tools`. It goes online and tells you if Claude Code has new tools. Until TraceGuard knows a tool, one use of it turns every "Not seen" into "Can't tell".
+2. In a pull request, set the new version in `package.json`, `package-lock.json`, `src/version.ts`, `docs/pull-requests.md` and the bug form. Write what's new in `.github/release-notes.md`, then merge it.
+3. On GitHub, open **Actions > Release**, choose **Run workflow** and keep `main`. It runs every check, builds the files, sends the package to npm's waiting area and makes a draft release.
+4. Check the draft on the releases page.
+5. Approve the package under **Staged Packages** on npmjs.com, then publish the draft.
 
 If you change your mind, reject the package on npm and delete the draft.
 
