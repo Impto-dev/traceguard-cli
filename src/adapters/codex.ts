@@ -379,7 +379,9 @@ export const codex: Adapter = {
         // Too many to check, so don't offer it.
         if (choices.length > 256) return true
       }
-      return choices.every((c) => others.some((r) => r.pattern === null || covers({ ...r, pattern: small(r.pattern) }, c)))
+      // Without a rule for its full path, Codex goes by the program's name alone.
+      const named = ([first, ...rest]: string[][]) => [[first![0]!.replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat|com)$/, '')], ...rest]
+      return choices.every((c) => others.some((r) => r.pattern === null || [c, named(c)].some((x) => covers({ ...r, pattern: small(r.pattern!) }, x))))
     }
 
     /** Takes one unused thing away. Null when no single setting gives it. */
@@ -402,6 +404,8 @@ export const codex: Adapter = {
         const server = files.servers.find((s) => s.name === g.target && s.mode?.value === 'approve')
         const tools = files.servers.flatMap((s) => s.tools.map((t) => ({ name: `${s.name}: ${t.name}`, mode: t.mode })))
         const mode = server ? server.mode! : tools.find((t) => t.name === g.target && t.mode.value === 'approve')?.mode
+        // With every tool switched off already, asking changes nothing.
+        if (server?.onlyTools && [...server.onlyTools.value].every((t) => server.offTools.some((o) => o.name === t))) return null
         // A tool with a setting of its own doesn't follow the server's.
         if (!mode || !mine([mode.source]) || (server && server.tools.length > 0) || escalate([], 'mcp_elicitations').decision !== 'ask' || !mode.source.says.endsWith('"approve"')) return null
         return fix("Make it ask if you don't need it often", 'Codex will ask before it uses this.', swap([mode], `${mode.source.says.slice(0, -'"approve"'.length)}"prompt"`))

@@ -290,6 +290,12 @@ test('hostile Codex sessions end quickly', () => {
   const start = performance.now()
   assert.equal(answer(marks, PUSH), 'unknown')
   assert.ok(performance.now() - start < 3000)
+  // One huge command, and many rules to compare it with.
+  const rules = codex(CONFIG, Array.from({ length: 480 }, (_, i) => `prefix_rule(pattern=["git", "push${i}"], decision="allow")\n`).join(''))
+  after([bash('a^'.repeat(1_000_000))], {}, rules)
+  const from = performance.now()
+  assert.equal(answer(rules, 'command:run:git push7 *'), 'unknown')
+  assert.ok(performance.now() - from < 3000, `${performance.now() - from}`)
   // A small file that unpacks to more than it is worth.
   const bomb = read((p) => packed(lines(p, [search]) + '\n'.repeat(300 * 1024 * 1024)))
   assert.ok(bomb.blind && bomb.took < 10_000, `${bomb.took}`)
@@ -320,7 +326,7 @@ test('a command that still runs, or left no record, is never "not seen"', () => 
     assert.equal(answer(m, NOTES), 'not-seen')
     return answer(m, PUSH)
   }
-  for (const inside of [direct('exec_command'), direct('shell'), direct('exec_command') + item('d1') + script('await tools.exec_command({})'), script('const run = tools.exec_command; run(1); run(2)') + item('i1'), script('eval(load("run"))') + item('i1'), script('const { exec_command: x } = tools; x(1)') + item('i1'), script('for\n(const c of all) await tools.exec_command({ c })') + item('i1'), script('await tools.write_stdin({ chars: "" }); await tools.write_stdin({ chars: "git push" })'), script('await tools.exec_command({})'), script('await tools.exec_command({}); await tools.exec_command({})') + item('i1'), script('for (const c of all) await tools.exec_command({ c })') + item('i1'), script('const run = (c) => tools.exec_command({ c }); await run(1)') + item('i1'), script('await tools.write_stdin({ chars: "git push" })'), direct('write_stdin')]) assert.equal(push(turn(inside)), 'unknown', inside)
+  for (const inside of [direct('exec_command'), direct('shell'), direct('exec_command') + item('d1') + script('await tools.exec_command({})'), script('const run = tools.exec_command; run(1); run(2)') + item('i1'), script('eval(load("run"))') + item('i1'), script('const { exec_command: x } = tools; x(1)') + item('i1'), script('const o = { run() { return tools.exec_command({}) } }; o.run(); o.run()') + item('i1'), script('for\n(const c of all) await tools.exec_command({ c })') + item('i1'), script('await tools.write_stdin({ chars: "" }); await tools.write_stdin({ chars: "git push" })'), script('await tools.exec_command({})'), script('await tools.exec_command({}); await tools.exec_command({})') + item('i1'), script('for (const c of all) await tools.exec_command({ c })') + item('i1'), script('const run = (c) => tools.exec_command({ c }); await run(1)') + item('i1'), script('await tools.write_stdin({ chars: "git push" })'), direct('write_stdin')]) assert.equal(push(turn(inside)), 'unknown', inside)
   for (const inside of [direct('exec_command') + item('d1'), direct('update_plan'), direct('spawn_agent', 'd1', { namespace: 'collaboration' }), script('await tools.exec_command({})') + item('i1'), script('await tools.write_stdin({ session_id: 1, chars: "" })'), script('text(1)')]) assert.equal(push(turn(inside)), 'not-seen', inside)
 })
 
@@ -330,6 +336,21 @@ test('a direct call without a record could have been anything', () => {
   const line = (payload: object) => `${JSON.stringify({ timestamp: daysAgo(1, NOW), type: 'response_item', payload })}\n`
   save(m, 'a', renumber(lines(m.context.project, [search]) + line(call) + line({ type: 'function_call_output', call_id: 'c1', output: 'zebra' })))
   assert.equal(answer(m, NOTES), 'unknown')
+})
+
+test('an older kind of call without its item could have been anything', () => {
+  const line = (payload: object, type = 'response_item') => `${JSON.stringify({ timestamp: daysAgo(1, NOW), type, payload })}\n`
+  const shell = line({ type: 'local_shell_call', call_id: 'c1', status: 'completed', action: { type: 'exec', command: ['git', 'push'] } }) + line({ type: 'function_call_output', call_id: 'c1', output: 'zebra' })
+  const web = line({ type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'zebra' } })
+  const check = (more: string, grant: string, items: Item[] = [mcp('notes', 'add')]) => {
+    const m = codex()
+    save(m, 'a', renumber(lines(m.context.project, items) + more))
+    return answer(m, grant)
+  }
+  assert.equal(check(shell, PUSH), 'unknown')
+  assert.equal(check(web, SEARCH), 'unknown')
+  assert.equal(check(web, PUSH, [search]), 'not-seen')
+  assert.equal(check(shell, PUBLISH, [command('git push')]), 'not-seen')
 })
 
 test('two sessions can use the same id for different things', () => {
@@ -368,6 +389,11 @@ test('no fix when other settings would keep it allowed', () => {
   assert.ok(fix(after([command('ls')], {}, allow('["git", ["push", "pull"]]', '["git", "push"]')), both))
   const forbidden = codex(CONFIG, 'prefix_rule(pattern=["git", ["push", "pull"]], decision="allow")\nprefix_rule(pattern=["git", "push"], decision="allow")\nprefix_rule(pattern=["git", "pull"], decision="forbidden")\n')
   assert.equal(fix(after([command('ls')], {}, forbidden), both), null)
+  // Without the rule for the full path, the one for the name still allows it.
+  const full = codex(CONFIG, 'prefix_rule(pattern=["/usr/bin/git", "push"], decision="allow")\nprefix_rule(pattern=["git", "push"], decision="allow")\n')
+  assert.equal(fix(after([command('ls')], {}, full), 'command:run:/usr/bin/git push *'), null)
+  for (const none of ['enabled_tools = []', 'enabled_tools = ["read"]\ndisabled_tools = ["read"]']) assert.equal(fix(after([command('ls')], {}, codex(CONFIG.replace('[mcp_servers.other]\n', `[mcp_servers.other]\n${none}\n`))), 'mcp:use:other'), null, none)
+  assert.ok(fix(after([command('ls')], {}, codex(CONFIG.replace('[mcp_servers.other]\n', '[mcp_servers.other]\nenabled_tools = ["read"]\n'))), 'mcp:use:other'))
   const letters = codex(CONFIG, 'prefix_rule(pattern=["straße"], decision="allow")\nprefix_rule(pattern=["STRASSE"], decision="allow", canonical_matching=True)\n')
   assert.equal(fix(after([command('ls')], {}, letters), 'command:run:straße *'), null)
   // A tool that isn't switched on can't be used, whatever its own setting says.

@@ -1,7 +1,7 @@
 // Reads prefix_rule(...) calls from Codex .rules files. The files are Starlark, a
 // small Python-like language. TraceGuard never runs them, so anything cleverer than
 // plain calls is reported as not understood.
-import { splitCommand, type Shell } from '../commands.ts'
+import { MOST_TEXT, splitCommand, type Shell } from '../commands.ts'
 import type { Source } from '../model.ts'
 import { HIDDEN, looksSecret, own, safeText, type Safe } from '../safe.ts'
 import type { Use } from '../sessions.ts'
@@ -163,7 +163,7 @@ export function startsWith(rule: PrefixRule, words: (string | null)[]): boolean 
 export function ranUnderRule(rule: PrefixRule, use: Use & { kind: 'command' }): boolean | 'maybe' {
   // For a line that is too complicated, Codex compares the shell and its options instead.
   if (use.argv && startsWith(rule, use.argv)) return true
-  if (use.text === null || !rule.pattern) return 'maybe'
+  if (use.text === null || !rule.pattern || [...(use.argv ?? []), use.text].join('').length > 2 * MOST_TEXT) return 'maybe'
   if (splitCommand(use.text, use.tool)?.some((p) => p.sure && startsWith(rule, wordsOf(p.text, use.tool)))) return true
   if (rule.canonical && !isAscii([use.text, ...rule.pattern.flat()].join(''))) return 'maybe'
   const bare = (s: string) => s.toLowerCase().replace(/["'\\`^]/g, '').replace(/\.(exe|cmd|bat|ps1)$/, '')
