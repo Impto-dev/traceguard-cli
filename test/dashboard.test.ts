@@ -131,13 +131,13 @@ describe('Report', { concurrency: 4 }, () => {
     const o = await open(browser, both)
     const focused = () => o.page.evaluate(() => document.activeElement!.textContent!.trim())
     const seen: string[] = []
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 12; i++) {
       await o.page.keyboard.press('Tab')
       seen.push((await focused()).slice(0, 22))
       const outline = await o.page.evaluate(() => getComputedStyle(document.activeElement!).outline)
       assert.match(outline, /^2px solid rgb\(23, 35, 58\)$|^rgb\(23, 35, 58\) solid 2px$/, seen.at(-1))
     }
-    assert.deepEqual(seen, ['Report', 'All access', 'What changed', 'Used', 'Scan again', 'read your AWS keys', 'open any website', 'run any command', 'Copy fix', 'Codex can read secrets', 'Files in this project '])
+    assert.deepEqual(seen, ['Report', 'All access', 'What changed', 'Used', 'Timeline', 'Scan again', 'read your AWS keys', 'open any website', 'run any command', 'Copy fix', 'Codex can read secrets', 'Files in this project '])
     await o.page.keyboard.press('Enter')
     assert.equal(await o.page.locator('details[open]').count(), 1)
     await o.page.locator('h1 button').nth(2).focus()

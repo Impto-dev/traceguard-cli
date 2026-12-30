@@ -46,7 +46,7 @@ const ID_SHAPES = [
 ]
 
 const SECRET_WORD =
-  'pass(?:word|wd|phrase|code)?|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|auth(?!or)\\w*|bearer|credentials?|cookie|session[-_]?(?:id|key)|signature'
+  'pass(?:word|wd|phrase|code)?|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|auth(?!or)|bearer|credentials?|cookie|session[-_]?(?:id|key)|signature'
 
 const SECRET_SYNTAX = [
   // password=..., "token": ..., api_key:...

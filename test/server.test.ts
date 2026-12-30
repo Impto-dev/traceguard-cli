@@ -5,7 +5,7 @@ import { networkInterfaces } from 'node:os'
 import { after, before, test } from 'node:test'
 import { browserCommand } from '../src/browser.ts'
 import type { Report } from '../src/model.ts'
-import { scan, scanUsed } from '../src/scan.ts'
+import { scan, scanTimeline, scanUsed } from '../src/scan.ts'
 import { startServer, TOKEN_HEADER, type Dashboard } from '../src/server.ts'
 import { leaked, leakSamples } from './leaks.ts'
 import { machine, samples } from './samples.ts'
@@ -14,7 +14,7 @@ let server: Dashboard
 let scans = 0
 const { context } = machine(samples.claudeRisky)
 before(async () => {
-  server = await startServer({ report: scan(context), rescan: () => (scans++, scan(context)), used: () => scanUsed(context) })
+  server = await startServer({ report: scan(context), rescan: () => (scans++, scan(context)), used: () => scanUsed(context), timeline: () => scanTimeline(context) })
 })
 after(() => server.close())
 
@@ -44,14 +44,14 @@ test('it listens on 127.0.0.1 and nowhere else', async () => {
 })
 
 test('many servers at once all get a port that browsers accept', async () => {
-  const all = await Promise.all(Array.from({ length: 40 }, () => startServer({ report: scan(context), rescan: () => scan(context), used: () => scanUsed(context) })))
+  const all = await Promise.all(Array.from({ length: 40 }, () => startServer({ report: scan(context), rescan: () => scan(context), used: () => scanUsed(context), timeline: () => scanTimeline(context) })))
   assert.ok(all.every((s) => s.port >= 49152))
   assert.equal(new Set(all.map((s) => s.port)).size, 40)
   await Promise.all(all.map((s) => s.close()))
 })
 
 test('the port and token differ each time', async () => {
-  const other = await startServer({ report: scan(context), rescan: () => scan(context), used: () => scanUsed(context) })
+  const other = await startServer({ report: scan(context), rescan: () => scan(context), used: () => scanUsed(context), timeline: () => scanTimeline(context) })
   assert.notEqual(other.port, server.port)
   assert.notEqual(other.token, server.token)
   assert.ok(other.token.length >= 43)
@@ -113,7 +113,7 @@ test('only the listed files are served, with strict headers', async () => {
 test('no secret leaves through the server', async () => {
   for (const { sample, secrets } of leakSamples('C:/nope/marker')) {
     const m = machine({ ...sample, platform: 'linux' })
-    const s = await startServer({ report: scan(m.context), rescan: () => scan(m.context), used: () => scanUsed(m.context) })
+    const s = await startServer({ report: scan(m.context), rescan: () => scan(m.context), used: () => scanUsed(m.context), timeline: () => scanTimeline(m.context) })
     const headers = { [TOKEN_HEADER]: s.token }
     const all = [await call('/api/report', headers, 'GET', s), await call('/api/scan', headers, 'POST', s)]
     assert.deepEqual(leaked(JSON.stringify(all), secrets), [])
@@ -122,7 +122,7 @@ test('no secret leaves through the server', async () => {
 })
 
 test('a failed scan says nothing about why', async () => {
-  const s = await startServer({ report: scan(context), rescan: () => { throw new Error('secret text from a file') }, used: () => { throw new Error('secret text from a file') } })
+  const s = await startServer({ report: scan(context), rescan: () => { throw new Error('secret text from a file') }, used: () => { throw new Error('secret text from a file') }, timeline: () => { throw new Error('secret text from a file') } })
   const r = await call('/api/scan', { [TOKEN_HEADER]: s.token }, 'POST', s)
   assert.deepEqual([r.status, r.body], [500, '{"error":"The scan failed."}'])
   await s.close()

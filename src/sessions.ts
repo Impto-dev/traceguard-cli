@@ -23,8 +23,11 @@ export interface SessionCount {
   blind: boolean
 }
 
-/** `onUse` gets `sure: false` for something that may not have happened. */
-export type ReadSessions = (ctx: ScanContext, since: Date, now: Date, onUse: (use: Use, at: Date, sure: boolean) => void, mostTime?: number) => SessionCount
+/** `sure` is false for something that may not have happened. A helper has the session of the agent that started it. */
+export type OnUse = (use: Use, at: Date, sure: boolean, session: string) => void
+/** Something the agent asked for and didn't get. */
+export type OnRefused = (use: Use, at: Date, session: string) => void
+export type ReadSessions = (ctx: ScanContext, since: Date, now: Date, onUse: OnUse, mostTime?: number, onRefused?: OnRefused) => SessionCount
 
 export type Json = Record<string, unknown>
 export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)

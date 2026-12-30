@@ -129,6 +129,46 @@ export interface Used {
   rows: UsedRow[]
 }
 
+// --- The timeline: what an agent did in each past session. Never part of a report. ---
+export type StepKind = 'read' | 'write' | 'command' | 'online' | 'mcp'
+export interface Step {
+  /** When, as an ISO date. */
+  at: string
+  kind: StepKind
+  what: Safe
+  /** "unclear" failed, was cut off, or has no clear answer. */
+  outcome: 'done' | 'unclear' | 'refused'
+  outside?: true
+  secret?: true
+  /** It reached another computer, as far as its words show. */
+  sends?: true
+  /** One command that opened a secret file and then reached another computer. */
+  both?: true
+  /** It ran, but its answer doesn't prove that each part of it did. */
+  doubt?: true
+}
+export interface Session {
+  agent: AgentId
+  start: string
+  end: string
+  counts: Record<StepKind, number>
+  /** How often something was refused. */
+  refused: number
+  steps: Step[]
+  /** Steps that were counted but not kept. */
+  left: number
+  /** Something ran that the session doesn't name. */
+  gaps: boolean
+}
+export interface Timeline {
+  days: number
+  sessions: Session[]
+  /** Sessions that are too old to be among the newest. */
+  older: number
+  /** Something could not be read or understood, so steps can be missing. */
+  blind: boolean
+}
+
 export interface Report {
   schemaVersion: typeof SCHEMA_VERSION
   tool: { name: 'traceguard-cli'; version: string }
